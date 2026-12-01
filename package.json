@@ -6,19 +6,22 @@
         "dev": "next dev",
         "build": "next build",
         "start": "next start",
+        "typecheck": "tsc --noEmit",
+        "test": "vitest run",
+        "test:watch": "vitest",
         "prisma:generate": "prisma generate",
         "prisma:migrate": "prisma migrate dev",
         "prisma:studio": "prisma studio"
     },
     "dependencies": {
-        "@prisma/client": "^6.0.0",
+        "@prisma/client": "^6.19.3",
         "class-variance-authority": "^0.7.1",
         "clsx": "^2.1.1",
         "date-fns": "^4.1.0",
         "lucide-react": "^0.468.0",
-        "next": "16.0.8",
-        "react": "19.2.1",
-        "react-dom": "19.2.1",
+        "next": "16.4.6",
+        "react": "19.3.1",
+        "react-dom": "19.3.1",
         "tailwind-merge": "^2.6.0",
         "tailwindcss-animate": "^1.0.7"
     },
@@ -28,8 +31,9 @@
         "@types/pg": "^8.15.5",
         "@types/react": "^19",
         "@types/react-dom": "^19",
-        "prisma": "^6.0.0",
+        "prisma": "^6.19.3",
         "tailwindcss": "^4",
-        "typescript": "^5"
+        "typescript": "^5",
+        "vitest": "^4.1.12"
     }
 }
