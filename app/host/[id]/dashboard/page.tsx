@@ -86,6 +86,9 @@ const STATUS_LABELS: Record<ActivityStatus, string> = {
     REVEALED: "已公开",
 };
 
+const KEY_ACTIVITY_MISMATCH_MESSAGE =
+    "该 Admin Key 属于其他活动，请核对后重试";
+
 function getErrorMessage(error: unknown): string {
     return error instanceof Error ? error.message : "操作失败，请稍后重试";
 }
@@ -146,7 +149,7 @@ export default function HostDashboard() {
     const [isUpdatingDescription, setIsUpdatingDescription] = useState(false);
 
     const didInitRef = useRef(false);
-    const syncedNameRef = useRef<string | null>(null);
+    const syncedSessionRef = useRef<string | null>(null);
 
     useEffect(() => {
         if (didInitRef.current) {
@@ -162,11 +165,7 @@ export default function HostDashboard() {
         if (fromUrl !== null) {
             const normalized = normalizeKey(fromUrl);
             if (normalized) {
-                saveHostSession({
-                    activityId,
-                    adminKey: normalized,
-                    activityName: "",
-                });
+                // 先仅写入内存状态，待接口校验活动归属后再落本机缓存
                 setAdminKey(normalized);
                 setHasKey(true);
             } else {
@@ -204,11 +203,31 @@ export default function HostDashboard() {
                 }
 
                 const next = payload.data;
+
+                if (normalizeKey(next.id) !== activityId) {
+                    // Key 属于其他活动：不落缓存、不渲染错位活动，并清理失效 Key 状态
+                    const stored = getHostSession(activityId);
+                    if (
+                        stored &&
+                        normalizeKey(stored.adminKey) === normalizeKey(adminKey)
+                    ) {
+                        removeHostSession(activityId);
+                    }
+                    setActivity(null);
+                    setAdminKey("");
+                    setHasKey(false);
+                    setMatches(null);
+                    setRevealedMatchId(null);
+                    toast.error(KEY_ACTIVITY_MISMATCH_MESSAGE);
+                    return;
+                }
+
                 setActivity(next);
                 setError("");
 
-                if (syncedNameRef.current !== next.name) {
-                    syncedNameRef.current = next.name;
+                const sessionFingerprint = `${next.id}:${next.name}:${adminKey}`;
+                if (syncedSessionRef.current !== sessionFingerprint) {
+                    syncedSessionRef.current = sessionFingerprint;
                     saveHostSession({
                         activityId: next.id,
                         adminKey,
@@ -225,7 +244,7 @@ export default function HostDashboard() {
                 }
             }
         },
-        [adminKey]
+        [activityId, adminKey, toast]
     );
 
     useEffect(() => {
@@ -324,6 +343,11 @@ export default function HostDashboard() {
                 throw new Error(payload?.error || "Admin Key 无效");
             }
 
+            if (normalizeKey(payload.data.id) !== activityId) {
+                toast.error(KEY_ACTIVITY_MISMATCH_MESSAGE);
+                return;
+            }
+
             saveHostSession({
                 activityId,
                 adminKey: normalized,
@@ -368,9 +392,12 @@ export default function HostDashboard() {
     };
 
     const runMatching = async () => {
+        if (!activity) {
+            return;
+        }
         setIsMatching(true);
         try {
-            const res = await fetch(`/api/activities/${activityId}/match`, {
+            const res = await fetch(`/api/activities/${activity.id}/match`, {
                 method: "POST",
                 headers: { "X-Admin-Key": adminKey },
             });
@@ -397,9 +424,12 @@ export default function HostDashboard() {
     };
 
     const runPublish = async () => {
+        if (!activity) {
+            return;
+        }
         setIsPublishing(true);
         try {
-            const res = await fetch(`/api/activities/${activityId}`, {
+            const res = await fetch(`/api/activities/${activity.id}`, {
                 method: "PATCH",
                 headers: {
                     "Content-Type": "application/json",
@@ -426,9 +456,12 @@ export default function HostDashboard() {
     };
 
     const runScrub = async () => {
+        if (!activity) {
+            return;
+        }
         setIsScrubbing(true);
         try {
-            const res = await fetch(`/api/activities/${activityId}/scrub`, {
+            const res = await fetch(`/api/activities/${activity.id}/scrub`, {
                 method: "POST",
                 headers: { "X-Admin-Key": adminKey },
             });
@@ -502,6 +535,9 @@ export default function HostDashboard() {
     };
 
     const handleSaveDeadline = async () => {
+        if (!activity) {
+            return;
+        }
         if (!deadlineInput) {
             toast.error("请选择新的截止时间");
             return;
@@ -515,7 +551,7 @@ export default function HostDashboard() {
 
         setIsSavingDeadline(true);
         try {
-            const res = await fetch(`/api/activities/${activityId}`, {
+            const res = await fetch(`/api/activities/${activity.id}`, {
                 method: "PATCH",
                 headers: {
                     "Content-Type": "application/json",
@@ -544,9 +580,12 @@ export default function HostDashboard() {
     };
 
     const handleUpdateDescription = async () => {
+        if (!activity) {
+            return;
+        }
         setIsUpdatingDescription(true);
         try {
-            const res = await fetch(`/api/activities/${activityId}`, {
+            const res = await fetch(`/api/activities/${activity.id}`, {
                 method: "PATCH",
                 headers: {
                     "Content-Type": "application/json",
@@ -573,10 +612,13 @@ export default function HostDashboard() {
     };
 
     const handleLoadMatches = async () => {
+        if (!activity) {
+            return;
+        }
         setIsLoadingMatches(true);
         try {
             const res = await fetch(
-                `/api/activities/${activityId}/matches`,
+                `/api/activities/${activity.id}/matches`,
                 {
                     headers: { "X-Admin-Key": adminKey },
                     cache: "no-store",
@@ -749,7 +791,7 @@ export default function HostDashboard() {
                     公开后所有参与者都能看到自己的 Secret Santa
                     是谁，此操作不可逆。
                 </p>
-                {(missingSent > 0 || missingReceived > 0) && (
+                {!isScrubbed && (missingSent > 0 || missingReceived > 0) && (
                     <p className="rounded-lg border border-amber-400/20 bg-amber-500/10 px-3 py-2 text-amber-200/90">
                         当前尚有 {missingSent} 人未标记寄出、
                         {missingReceived} 人未标记收到。现在公开不会阻止后续打卡，确定要公开吗？
