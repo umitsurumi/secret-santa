@@ -6,6 +6,22 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 /**
+ * API 响应信封（前后端共用的纯同构类型）
+ */
+export interface ApiEnvelope<T> {
+    success?: boolean;
+    error?: string;
+    data?: T;
+}
+
+/**
+ * 将未知异常归一化为面向用户的错误文案
+ */
+export function getErrorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : "操作失败，请稍后重试";
+}
+
+/**
  * 密钥前缀定义
  */
 export const KEY_PREFIXES = {
@@ -39,33 +55,6 @@ export function addKeyPrefix(key: string, type: KeyType): string {
  */
 export function normalizeKey(key: string): string {
     return key.trim().replace(KEY_PREFIX_PATTERN, "");
-}
-
-/**
- * 去除密钥前缀
- */
-export function removeKeyPrefix(key: string): string {
-    return normalizeKey(key);
-}
-
-/**
- * 检测密钥类型
- */
-export function detectKeyType(key: string): KeyType | "unknown" {
-    if (key.startsWith(KEY_PREFIXES.ADMIN)) return "admin";
-    if (key.startsWith(KEY_PREFIXES.INVITE)) return "invite";
-    if (key.startsWith(KEY_PREFIXES.PARTICIPANT)) return "participant";
-    return "unknown";
-}
-
-/**
- * 验证密钥格式（支持带前缀的密钥）
- */
-export function isValidKey(key: string): boolean {
-    const keyWithoutPrefix = normalizeKey(key);
-    return (
-        keyWithoutPrefix.length >= 20 && /^[A-Za-z0-9]+$/.test(keyWithoutPrefix)
-    );
 }
 
 /**

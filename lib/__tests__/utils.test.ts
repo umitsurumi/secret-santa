@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addKeyPrefix, normalizeKey, removeKeyPrefix } from "@/lib/utils";
+import { addKeyPrefix, normalizeKey } from "@/lib/utils";
 
 describe("key prefix helpers", () => {
     it("adds the matching prefix for each key type", () => {
@@ -10,13 +10,6 @@ describe("key prefix helpers", () => {
 
     it("keeps an already prefixed key unchanged", () => {
         expect(addKeyPrefix("adm_ABC123", "admin")).toBe("adm_ABC123");
-    });
-
-    it("removes known prefixes and leaves raw keys untouched", () => {
-        expect(removeKeyPrefix("adm_ABC123")).toBe("ABC123");
-        expect(removeKeyPrefix("inv_ABC123")).toBe("ABC123");
-        expect(removeKeyPrefix("par_ABC123")).toBe("ABC123");
-        expect(removeKeyPrefix("ABC123")).toBe("ABC123");
     });
 
     it("strips prefixes case-insensitively but keeps the key body case", () => {

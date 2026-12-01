@@ -1,18 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getParticipantKeyFromRequest } from "@/lib/api-auth";
+import { requireParticipantKey } from "@/lib/api-guards";
 import { prisma } from "@/lib/db";
 import { decryptParticipantData } from "@/lib/encryption";
 
 export async function GET(request: NextRequest) {
     try {
-        const participantKey = getParticipantKeyFromRequest(request);
+        const auth = requireParticipantKey(request);
 
-        if (!participantKey) {
-            return NextResponse.json(
-                { error: "缺少 Participant Key，请通过 X-Participant-Key Header 传递" },
-                { status: 401 }
-            );
+        if (!auth.ok) {
+            return auth.response;
         }
+
+        const participantKey = auth.participantKey;
 
         const participant = await prisma.participant.findUnique({
             where: { id: participantKey },

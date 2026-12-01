@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { generateSecureKey, safeEqual } from "@/lib/security";
-import {
-    deriveTicketNumber,
-    isValidKey,
-    normalizeKey,
-    removeKeyPrefix,
-} from "@/lib/utils";
+import { deriveTicketNumber, normalizeKey } from "@/lib/utils";
 
 const KEY_BODY = "AbCdEf0123456789AbCd";
 
@@ -68,33 +63,6 @@ describe("normalizeKey", () => {
     it("leaves unknown prefixes and prefixes inside the body untouched", () => {
         expect(normalizeKey(`xyz_${KEY_BODY}`)).toBe(`xyz_${KEY_BODY}`);
         expect(normalizeKey(`abc_adm_${KEY_BODY}`)).toBe(`abc_adm_${KEY_BODY}`);
-    });
-});
-
-describe("removeKeyPrefix", () => {
-    it("delegates to normalizeKey", () => {
-        expect(removeKeyPrefix(` adm_${KEY_BODY} `)).toBe(KEY_BODY);
-        expect(removeKeyPrefix(`  ${KEY_BODY}  `)).toBe(KEY_BODY);
-    });
-});
-
-describe("isValidKey", () => {
-    it("accepts alphanumeric keys of at least 20 characters with optional prefix", () => {
-        expect(isValidKey(KEY_BODY)).toBe(true);
-        expect(isValidKey(` adm_${KEY_BODY} `)).toBe(true);
-    });
-
-    it("rejects bodies shorter than 20 characters", () => {
-        expect(isValidKey("A".repeat(19))).toBe(false);
-        expect(isValidKey(`adm_${"A".repeat(19)}`)).toBe(false);
-    });
-
-    it("rejects bodies containing non-alphanumeric characters", () => {
-        expect(isValidKey(`${KEY_BODY}-`)).toBe(false);
-        expect(isValidKey(`${KEY_BODY}_`)).toBe(false);
-        expect(
-            isValidKey(`${KEY_BODY.slice(0, 10)} ${KEY_BODY.slice(10)}`)
-        ).toBe(false);
     });
 });
 

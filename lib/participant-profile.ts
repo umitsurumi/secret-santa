@@ -6,6 +6,16 @@ export const REQUIRED_FIELDS = [
     "noteToSanta",
 ] as const;
 
+export type RequiredField = (typeof REQUIRED_FIELDS)[number];
+
+export const REQUIRED_FIELD_LABELS: Record<RequiredField, string> = {
+    nickname: "昵称",
+    realName: "收件人姓名",
+    phone: "手机号",
+    address: "收货地址",
+    noteToSanta: "给送礼人的愿望清单",
+};
+
 export interface ParticipantProfileInput {
     nickname: string;
     socialAccount: string | null;

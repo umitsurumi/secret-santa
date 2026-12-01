@@ -12,6 +12,11 @@ import {
     Lock,
     Sparkles,
 } from "lucide-react";
+import {
+    parseProfile,
+    REQUIRED_FIELD_LABELS,
+    REQUIRED_FIELDS,
+} from "@/lib/participant-profile";
 import { isActivityExpired, normalizeKey } from "@/lib/utils";
 import {
     saveParticipantSession,
@@ -31,14 +36,6 @@ interface BlockInfo {
     title: string;
     message: string;
 }
-
-const REQUIRED_FIELDS = [
-    { name: "nickname", label: "昵称" },
-    { name: "realName", label: "收件人姓名" },
-    { name: "phone", label: "手机号" },
-    { name: "address", label: "收货地址" },
-    { name: "noteToSanta", label: "给送礼人的愿望清单" },
-] as const;
 
 export default function RegistrationPage({
     params,
@@ -199,12 +196,15 @@ export default function RegistrationPage({
             noteToTarget: formData.noteToTarget.trim(),
         };
 
-        const missing = REQUIRED_FIELDS.find(
-            (field) => !payload[field.name]
-        );
+        const parsed = parseProfile(payload);
 
-        if (missing) {
-            setError(`请填写${missing.label}`);
+        if ("error" in parsed) {
+            const missing = REQUIRED_FIELDS.find((field) => !payload[field]);
+            setError(
+                missing
+                    ? `请填写${REQUIRED_FIELD_LABELS[missing]}`
+                    : parsed.error
+            );
             return;
         }
 
@@ -219,9 +219,7 @@ export default function RegistrationPage({
                 },
                 body: JSON.stringify({
                     activityId: inviteCode,
-                    ...payload,
-                    socialAccount: payload.socialAccount || null,
-                    noteToTarget: payload.noteToTarget || null,
+                    ...parsed.data,
                 }),
             });
 

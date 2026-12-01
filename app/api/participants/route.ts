@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isNicknameConflict } from "@/lib/api-guards";
 import { prisma } from "@/lib/db";
-import { Prisma } from "@/lib/generated/prisma/client";
 import { encryptParticipantData } from "@/lib/encryption";
 import { parseProfile } from "@/lib/participant-profile";
 import { generateSecureKey } from "@/lib/security";
@@ -162,10 +162,7 @@ export async function POST(request: NextRequest) {
             message: "报名成功",
         });
     } catch (error) {
-        if (
-            error instanceof Prisma.PrismaClientKnownRequestError &&
-            error.code === "P2002"
-        ) {
+        if (isNicknameConflict(error)) {
             return NextResponse.json(
                 { error: "该昵称在当前活动中已被使用，请换一个" },
                 { status: 409 }
