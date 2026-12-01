@@ -1,20 +1,24 @@
+import type { ActivityStatus } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
+import { getAdminKeyFromRequest } from "@/lib/api-auth";
 import { prisma } from "@/lib/db";
-import { removeKeyPrefix } from "@/lib/utils";
+import { safeEqual } from "@/lib/security";
+import { normalizeKey } from "@/lib/utils";
 
 export async function GET(
-    request: NextRequest,
+    _request: NextRequest,
     { params }: { params: Promise<{ id: string }> }
 ) {
     try {
         const { id } = await params;
+        const idWithoutPrefix = normalizeKey(id ?? "");
 
-        if (!id) {
-            return NextResponse.json({ error: "缺少活动ID" }, { status: 400 });
+        if (!idWithoutPrefix) {
+            return NextResponse.json(
+                { error: "缺少活动 ID" },
+                { status: 400 }
+            );
         }
-
-        // 去除前缀后查询
-        const idWithoutPrefix = removeKeyPrefix(id);
 
         const activity = await prisma.activity.findUnique({
             where: { id: idWithoutPrefix },
@@ -24,6 +28,7 @@ export async function GET(
                 description: true,
                 status: true,
                 deadline: true,
+                scrubbedAt: true,
             },
         });
 
@@ -48,107 +53,150 @@ export async function PATCH(
     request: NextRequest,
     { params }: { params: Promise<{ id: string }> }
 ) {
+    let body: unknown;
+
+    try {
+        body = await request.json();
+    } catch {
+        return NextResponse.json(
+            { error: "请求体不是合法的 JSON" },
+            { status: 400 }
+        );
+    }
+
     try {
         const { id } = await params;
-        const body = await request.json();
-        const { adminKey, deadline, status, description } = body;
+        const idWithoutPrefix = normalizeKey(id ?? "");
 
-        if (!id) {
+        if (!idWithoutPrefix) {
             return NextResponse.json(
-                { error: "Missing activity ID" },
+                { error: "缺少活动 ID" },
                 { status: 400 }
             );
         }
 
+        const adminKey = getAdminKeyFromRequest(request);
+
         if (!adminKey) {
             return NextResponse.json(
-                { error: "Unauthorized: Missing Admin Key" },
+                { error: "缺少 Admin Key，请通过 X-Admin-Key Header 传递" },
                 { status: 401 }
             );
         }
 
-        // 去除前缀
-        const idWithoutPrefix = removeKeyPrefix(id);
-        const adminKeyWithoutPrefix = removeKeyPrefix(adminKey);
-
-        // 1. Verify Activity & Admin Key
         const activity = await prisma.activity.findUnique({
             where: { id: idWithoutPrefix },
+            select: {
+                id: true,
+                adminKey: true,
+                status: true,
+                scrubbedAt: true,
+            },
         });
 
         if (!activity) {
             return NextResponse.json(
-                { error: "Activity not found" },
+                { error: "活动不存在" },
                 { status: 404 }
             );
         }
 
-        if (activity.adminKey !== adminKeyWithoutPrefix) {
+        if (!safeEqual(adminKey, activity.adminKey)) {
             return NextResponse.json(
-                { error: "Unauthorized: Invalid Admin Key" },
+                { error: "Admin Key 无效" },
                 { status: 403 }
             );
         }
 
-        // 2. Update logic
-        const updateData: any = {};
+        const { deadline, description, status } = (body ?? {}) as {
+            deadline?: unknown;
+            description?: unknown;
+            status?: unknown;
+        };
 
-        // Update Deadline (Only if OPEN)
-        if (deadline) {
-            if (activity.status !== "OPEN") {
+        const updateData: {
+            deadline?: Date;
+            description?: string | null;
+            status?: ActivityStatus;
+        } = {};
+
+        const isFrozen =
+            activity.status !== "OPEN" || activity.scrubbedAt !== null;
+
+        if (deadline !== undefined) {
+            if (isFrozen) {
                 return NextResponse.json(
                     {
-                        error: "Cannot update deadline after activity has started",
+                        error: "活动已抽选或敏感信息已清除，无法修改截止时间",
                     },
                     { status: 403 }
                 );
             }
-            const newDeadline = new Date(deadline);
-            if (isNaN(newDeadline.getTime())) {
+
+            if (deadline === null) {
                 return NextResponse.json(
-                    { error: "Invalid deadline format" },
+                    { error: "无效的截止时间格式" },
                     { status: 400 }
                 );
             }
+
+            if (typeof deadline !== "string" && typeof deadline !== "number") {
+                return NextResponse.json(
+                    { error: "无效的截止时间格式" },
+                    { status: 400 }
+                );
+            }
+
+            const newDeadline = new Date(deadline);
+
+            if (isNaN(newDeadline.getTime())) {
+                return NextResponse.json(
+                    { error: "无效的截止时间格式" },
+                    { status: 400 }
+                );
+            }
+
             updateData.deadline = newDeadline;
         }
 
-        // Update Description (Only if OPEN)
         if (description !== undefined) {
-            if (activity.status !== "OPEN") {
+            if (isFrozen) {
                 return NextResponse.json(
                     {
-                        error: "Cannot update description after activity has started",
+                        error: "活动已抽选或敏感信息已清除，无法修改活动描述",
                     },
                     { status: 403 }
                 );
             }
-            updateData.description = description;
-        }
 
-        // Update Status (e.g. to REVEALED)
-        if (status) {
-            // Validate status transitions
-            if (status === "REVEALED" && activity.status !== "MATCHED") {
+            if (description !== null && typeof description !== "string") {
                 return NextResponse.json(
-                    { error: "Can only reveal sender after matching is done" },
+                    { error: "活动描述格式无效" },
                     { status: 400 }
                 );
             }
-            // For now, we mainly support switching to REVEALED.
-            // Switching back to OPEN from MATCHED is dangerous as it might require clearing data.
-            // We'll trust the admin knows what they are doing if they pass other statuses,
-            // but let's be careful.
 
-            // Allow: MATCHED -> REVEALED
-            if (status === "REVEALED") {
-                updateData.status = "REVEALED";
+            updateData.description =
+                typeof description === "string"
+                    ? description.trim() || null
+                    : null;
+        }
+
+        if (status !== undefined) {
+            // 仅支持 MATCHED -> REVEALED；已擦除也允许，以便公开祝福留念
+            if (status !== "REVEALED" || activity.status !== "MATCHED") {
+                return NextResponse.json(
+                    { error: "非法的活动状态流转" },
+                    { status: 400 }
+                );
             }
+
+            updateData.status = "REVEALED";
         }
 
         if (Object.keys(updateData).length === 0) {
             return NextResponse.json(
-                { error: "No valid fields to update" },
+                { error: "没有可更新的字段" },
                 { status: 400 }
             );
         }
@@ -156,17 +204,26 @@ export async function PATCH(
         const updatedActivity = await prisma.activity.update({
             where: { id: idWithoutPrefix },
             data: updateData,
+            select: {
+                id: true,
+                name: true,
+                description: true,
+                status: true,
+                deadline: true,
+                scrubbedAt: true,
+                createdAt: true,
+            },
         });
 
         return NextResponse.json({
             success: true,
             data: updatedActivity,
-            message: "Activity updated",
+            message: "活动已更新",
         });
     } catch (error) {
-        console.error("Update activity failed:", error);
+        console.error("更新活动失败:", error);
         return NextResponse.json(
-            { error: "Internal server error" },
+            { error: "更新活动失败，请稍后重试" },
             { status: 500 }
         );
     }

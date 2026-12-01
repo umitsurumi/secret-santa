@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getAdminKeyFromRequest } from "@/lib/api-auth";
 import { prisma } from "@/lib/db";
 import { performMatching } from "@/lib/matching";
+import { safeEqual } from "@/lib/security";
+import { normalizeKey } from "@/lib/utils";
 
 export async function POST(
     request: NextRequest,
@@ -8,71 +11,83 @@ export async function POST(
 ) {
     try {
         const { id } = await params;
-        const body = await request.json();
-        const { adminKey } = body;
+        const idWithoutPrefix = normalizeKey(id ?? "");
 
-        if (!id) {
+        if (!idWithoutPrefix) {
             return NextResponse.json(
-                { error: "Missing activity ID" },
+                { error: "缺少活动 ID" },
                 { status: 400 }
             );
         }
 
+        const adminKey = getAdminKeyFromRequest(request);
+
         if (!adminKey) {
             return NextResponse.json(
-                { error: "Unauthorized: Missing Admin Key" },
+                { error: "缺少 Admin Key，请通过 X-Admin-Key Header 传递" },
                 { status: 401 }
             );
         }
 
-        // 1. Verify Activity & Admin Key
         const activity = await prisma.activity.findUnique({
-            where: { id },
-            include: { participants: true },
+            where: { id: idWithoutPrefix },
+            select: {
+                id: true,
+                adminKey: true,
+                status: true,
+                scrubbedAt: true,
+                participants: {
+                    select: { id: true },
+                },
+            },
         });
 
         if (!activity) {
             return NextResponse.json(
-                { error: "Activity not found" },
+                { error: "活动不存在" },
                 { status: 404 }
             );
         }
 
-        if (activity.adminKey !== adminKey) {
+        if (!safeEqual(adminKey, activity.adminKey)) {
             return NextResponse.json(
-                { error: "Unauthorized: Invalid Admin Key" },
+                { error: "Admin Key 无效" },
                 { status: 403 }
             );
         }
 
-        // 2. Pre-check conditions
+        if (activity.scrubbedAt !== null) {
+            return NextResponse.json(
+                { error: "活动已清除敏感信息，无法抽选" },
+                { status: 403 }
+            );
+        }
+
         if (activity.status !== "OPEN") {
             return NextResponse.json(
-                { error: "Activity is not open for matching" },
+                { error: "活动不是报名中状态，无法抽选" },
                 { status: 400 }
             );
         }
 
         if (activity.participants.length < 2) {
             return NextResponse.json(
-                {
-                    error: "At least 2 participants are required to start matching",
-                },
+                { error: "至少需要 2 名参与者才能抽选" },
                 { status: 400 }
             );
         }
 
-        // 3. Perform Matching
-        await performMatching(id);
+        await performMatching(idWithoutPrefix);
 
         return NextResponse.json({
             success: true,
-            message: "Matching completed successfully",
+            data: { status: "MATCHED" },
+            message: "抽选完成",
         });
-    } catch (error: any) {
-        console.error("Matching trigger failed:", error);
+    } catch (error) {
+        console.error("触发抽选失败:", error);
         return NextResponse.json(
-            { error: error.message || "Internal server error" },
+            { error: "抽选失败，请稍后重试" },
             { status: 500 }
         );
     }
