@@ -1,10 +1,10 @@
-import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import {
     getAdminKeyFromRequest,
     getParticipantKeyFromRequest,
 } from "@/lib/api-auth";
 import { prisma } from "@/lib/db";
+import { Prisma } from "@/lib/generated/prisma/client";
 import { encryptParticipantData } from "@/lib/encryption";
 import { parseProfile } from "@/lib/participant-profile";
 import { safeEqual } from "@/lib/security";

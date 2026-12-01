@@ -1,7 +1,7 @@
-import type { ActivityStatus } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminKeyFromRequest } from "@/lib/api-auth";
 import { prisma } from "@/lib/db";
+import type { ActivityStatus } from "@/lib/generated/prisma/enums";
 import { safeEqual } from "@/lib/security";
 import { normalizeKey } from "@/lib/utils";
 

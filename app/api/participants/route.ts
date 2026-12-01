@@ -1,6 +1,6 @@
-import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { Prisma } from "@/lib/generated/prisma/client";
 import { encryptParticipantData } from "@/lib/encryption";
 import { parseProfile } from "@/lib/participant-profile";
 import { generateSecureKey } from "@/lib/security";
