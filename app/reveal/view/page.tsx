@@ -15,7 +15,6 @@ import {
     MapPin,
     Phone,
     Quote,
-    RefreshCw,
     Save,
     Send,
     UserRound,
@@ -1203,18 +1202,6 @@ export default function RevealViewPage() {
                     </div>
                 </div>
             </div>
-
-            <button
-                type="button"
-                onClick={() => {
-                    setLoading(true);
-                    void fetchReveal(participantKey);
-                }}
-                className="fixed bottom-4 right-4 z-30 inline-flex items-center gap-2 rounded-full border border-white/10 bg-[#1C1C1E]/90 px-4 py-2 text-xs text-white/60 shadow-lg backdrop-blur transition-colors hover:text-white"
-            >
-                <RefreshCw className="h-3.5 w-3.5" />
-                刷新状态
-            </button>
         </main>
     );
 }
