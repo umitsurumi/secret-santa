@@ -1,7 +1,85 @@
+import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
+import {
+    getAdminKeyFromRequest,
+    getParticipantKeyFromRequest,
+} from "@/lib/api-auth";
 import { prisma } from "@/lib/db";
-import { removeKeyPrefix } from "@/lib/utils";
 import { encryptParticipantData } from "@/lib/encryption";
+import { safeEqual } from "@/lib/security";
+import { normalizeKey } from "@/lib/utils";
+
+const REQUIRED_FIELDS = [
+    "nickname",
+    "realName",
+    "phone",
+    "address",
+    "noteToSanta",
+] as const;
+
+interface ParticipantProfileInput {
+    nickname: string;
+    socialAccount: string | null;
+    realName: string;
+    phone: string;
+    address: string;
+    noteToSanta: string;
+    noteToTarget: string | null;
+}
+
+/**
+ * 解析并校验资料：必填字段 trim 后不可为空，选填字段空串统一转 null
+ */
+function parseProfile(
+    body: unknown
+): { data: ParticipantProfileInput } | { error: string } {
+    if (!body || typeof body !== "object") {
+        return { error: "请填写所有必填字段" };
+    }
+
+    const input = body as Record<string, unknown>;
+    const values: Partial<Record<(typeof REQUIRED_FIELDS)[number], string>> = {};
+
+    for (const field of REQUIRED_FIELDS) {
+        const value = input[field];
+
+        if (typeof value !== "string" || value.trim().length === 0) {
+            return { error: "请填写所有必填字段" };
+        }
+
+        values[field] = value.trim();
+    }
+
+    const optional: {
+        socialAccount: string | null;
+        noteToTarget: string | null;
+    } = { socialAccount: null, noteToTarget: null };
+
+    for (const field of ["socialAccount", "noteToTarget"] as const) {
+        const value = input[field];
+
+        if (value === undefined || value === null) {
+            continue;
+        }
+
+        if (typeof value !== "string") {
+            return { error: "选填字段格式无效" };
+        }
+
+        optional[field] = value.trim() || null;
+    }
+
+    return {
+        data: {
+            nickname: values.nickname!,
+            realName: values.realName!,
+            phone: values.phone!,
+            address: values.address!,
+            noteToSanta: values.noteToSanta!,
+            ...optional,
+        },
+    };
+}
 
 export async function PUT(
     request: NextRequest,
@@ -9,95 +87,141 @@ export async function PUT(
 ) {
     try {
         const { id } = await params;
-        const body = await request.json();
-        const {
-            nickname,
-            socialAccount,
-            realName,
-            phone,
-            address,
-            noteToSanta,
-            noteToTarget,
-        } = body;
+        const participantId = normalizeKey(id ?? "");
 
-        if (!id) {
+        if (!participantId) {
             return NextResponse.json(
-                { error: "Missing participant ID" },
+                { error: "缺少参与者 ID" },
                 { status: 400 }
             );
         }
 
-        const idWithoutPrefix = removeKeyPrefix(id);
+        const participantKey = getParticipantKeyFromRequest(request);
 
-        // 1. Verify participant exists
+        if (!participantKey) {
+            return NextResponse.json(
+                { error: "缺少 Participant Key，请通过 X-Participant-Key Header 传递" },
+                { status: 401 }
+            );
+        }
+
+        let body: unknown;
+
+        try {
+            body = await request.json();
+        } catch {
+            return NextResponse.json(
+                { error: "请求体不是合法的 JSON" },
+                { status: 400 }
+            );
+        }
+
         const participant = await prisma.participant.findUnique({
-            where: { id: idWithoutPrefix },
-            include: { activity: true },
+            where: { id: participantId },
+            include: {
+                activity: {
+                    select: {
+                        id: true,
+                        status: true,
+                        scrubbedAt: true,
+                    },
+                },
+            },
         });
 
         if (!participant) {
             return NextResponse.json(
-                { error: "Participant not found" },
+                { error: "参与者不存在" },
                 { status: 404 }
             );
         }
 
-        // 2. Check activity status
-        if (participant.activity.status !== "OPEN") {
+        if (!safeEqual(participantKey, participant.id)) {
             return NextResponse.json(
-                {
-                    error: "Cannot update information after matching has started",
-                },
+                { error: "Participant Key 无效" },
                 { status: 403 }
             );
         }
 
-        // 3. Check for nickname conflict if nickname changed
-        if (nickname !== participant.nickname) {
+        if (participant.activity.scrubbedAt !== null) {
+            return NextResponse.json(
+                { error: "活动敏感信息已清除，无法修改资料" },
+                { status: 403 }
+            );
+        }
+
+        if (participant.activity.status !== "OPEN") {
+            return NextResponse.json(
+                { error: "活动已抽选，无法修改资料" },
+                { status: 403 }
+            );
+        }
+
+        const parsed = parseProfile(body);
+
+        if ("error" in parsed) {
+            return NextResponse.json(
+                { error: parsed.error },
+                { status: 400 }
+            );
+        }
+
+        const profile = parsed.data;
+
+        if (profile.nickname !== participant.nickname) {
             const existingParticipant = await prisma.participant.findUnique({
                 where: {
                     activityId_nickname: {
                         activityId: participant.activityId,
-                        nickname,
+                        nickname: profile.nickname,
                     },
                 },
+                select: { id: true },
             });
 
             if (existingParticipant) {
                 return NextResponse.json(
-                    { error: "Nickname already taken in this activity" },
+                    { error: "该昵称在当前活动中已被使用，请换一个" },
                     { status: 409 }
                 );
             }
         }
 
-        // 4. Encrypt sensitive data
         const encryptedData = encryptParticipantData({
-            realName,
-            phone,
-            address,
+            realName: profile.realName,
+            phone: profile.phone,
+            address: profile.address,
         });
 
-        // 5. Update
         await prisma.participant.update({
-            where: { id: idWithoutPrefix },
+            where: { id: participant.id },
             data: {
-                nickname,
-                socialAccount,
+                nickname: profile.nickname,
+                socialAccount: profile.socialAccount,
                 ...encryptedData,
-                noteToSanta,
-                noteToTarget,
+                noteToSanta: profile.noteToSanta,
+                noteToTarget: profile.noteToTarget,
             },
         });
 
         return NextResponse.json({
             success: true,
-            message: "Information updated successfully",
+            message: "资料已更新",
         });
     } catch (error) {
-        console.error("Update participant failed:", error);
+        if (
+            error instanceof Prisma.PrismaClientKnownRequestError &&
+            error.code === "P2002"
+        ) {
+            return NextResponse.json(
+                { error: "该昵称在当前活动中已被使用，请换一个" },
+                { status: 409 }
+            );
+        }
+
+        console.error("更新参与者失败:", error);
         return NextResponse.json(
-            { error: "Internal server error" },
+            { error: "更新资料失败，请稍后重试" },
             { status: 500 }
         );
     }
@@ -109,77 +233,83 @@ export async function DELETE(
 ) {
     try {
         const { id } = await params;
-        const searchParams = request.nextUrl.searchParams;
-        const adminKey = searchParams.get("adminKey");
-        // We now allow participants to delete themselves using their own ID (which acts as the key)
-        // If adminKey is present, we enforce admin checks.
-        // If no adminKey, we assume it's the user deleting themselves (authenticated by knowing the ID/Key path).
-        // Since the route is /participants/[id], and [id] IS the key, possession of the key grants access.
+        const participantId = normalizeKey(id ?? "");
 
-        if (!id) {
+        if (!participantId) {
             return NextResponse.json(
-                { error: "Missing participant ID" },
+                { error: "缺少参与者 ID" },
                 { status: 400 }
             );
         }
 
-        // 去除前缀
-        const idWithoutPrefix = removeKeyPrefix(id);
-        const adminKeyWithoutPrefix = adminKey ? removeKeyPrefix(adminKey) : "";
-
-        // 1. Verify participant exists and get activity info
         const participant = await prisma.participant.findUnique({
-            where: { id: idWithoutPrefix },
-            include: { activity: true },
+            where: { id: participantId },
+            include: {
+                activity: {
+                    select: {
+                        adminKey: true,
+                        status: true,
+                        scrubbedAt: true,
+                    },
+                },
+            },
         });
 
         if (!participant) {
             return NextResponse.json(
-                { error: "Participant not found" },
+                { error: "参与者不存在" },
                 { status: 404 }
             );
         }
 
-        // 2. Auth Check
-        // If adminKey is provided, verify it.
+        const adminKey = getAdminKeyFromRequest(request);
+        const participantKey = getParticipantKeyFromRequest(request);
+
         if (adminKey) {
-            if (participant.activity.adminKey !== adminKeyWithoutPrefix) {
+            if (!safeEqual(adminKey, participant.activity.adminKey)) {
                 return NextResponse.json(
-                    { error: "Unauthorized: Invalid Admin Key" },
+                    { error: "Admin Key 无效" },
                     { status: 403 }
                 );
             }
-        }
-        // If no adminKey, the user is authorized by virtue of having the participant ID (Key).
-        // No additional check needed here as the route parameter itself is the secret key.
-
-        // 3. Check activity status (Can only remove in OPEN status?)
-        // Requirement says: "Management Phase ... Operations include: Delete user ... (implied during OPEN)"
-        // But if someone is really problematic, maybe allow deleting later?
-        // But if matched, deleting breaks the circle.
-        // Let's restrict to OPEN for now to ensure integrity.
-        if (participant.activity.status !== "OPEN") {
+        } else if (participantKey) {
+            if (!safeEqual(participantKey, participant.id)) {
+                return NextResponse.json(
+                    { error: "Participant Key 无效" },
+                    { status: 403 }
+                );
+            }
+        } else {
             return NextResponse.json(
                 {
-                    error: "Cannot remove participant after matching has started",
+                    error: "缺少鉴权信息，请通过 X-Admin-Key 或 X-Participant-Key Header 传递",
                 },
+                { status: 401 }
+            );
+        }
+
+        if (
+            participant.activity.status !== "OPEN" ||
+            participant.activity.scrubbedAt !== null
+        ) {
+            return NextResponse.json(
+                { error: "活动已抽选或敏感信息已清除，无法移除参与者" },
                 { status: 403 }
             );
         }
 
-        // 4. Delete
         await prisma.participant.delete({
-            where: { id: idWithoutPrefix },
+            where: { id: participant.id },
         });
 
         return NextResponse.json({
             success: true,
-            message: "Participant removed",
+            message: "参与者已移除",
         });
     } catch (error) {
-        console.error("Delete participant failed:", error);
+        console.error("移除参与者失败:", error);
         return NextResponse.json(
-            { error: "Internal server error" },
+            { error: "移除参与者失败，请稍后重试" },
             { status: 500 }
         );
     }

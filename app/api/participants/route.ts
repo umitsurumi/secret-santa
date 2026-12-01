@@ -1,47 +1,137 @@
+import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { encryptParticipantData } from "@/lib/encryption";
 import { generateSecureKey } from "@/lib/security";
-import { isActivityExpired } from "@/lib/utils";
+import { isActivityExpired, normalizeKey } from "@/lib/utils";
+
+const REQUIRED_FIELDS = [
+    "nickname",
+    "realName",
+    "phone",
+    "address",
+    "noteToSanta",
+] as const;
+
+interface ParticipantProfileInput {
+    nickname: string;
+    socialAccount: string | null;
+    realName: string;
+    phone: string;
+    address: string;
+    noteToSanta: string;
+    noteToTarget: string | null;
+}
+
+/**
+ * 解析并校验报名资料：必填字段 trim 后不可为空，选填字段空串统一转 null
+ */
+function parseProfile(
+    body: unknown
+): { data: ParticipantProfileInput } | { error: string } {
+    if (!body || typeof body !== "object") {
+        return { error: "请填写所有必填字段" };
+    }
+
+    const input = body as Record<string, unknown>;
+    const values: Partial<Record<(typeof REQUIRED_FIELDS)[number], string>> = {};
+
+    for (const field of REQUIRED_FIELDS) {
+        const value = input[field];
+
+        if (typeof value !== "string" || value.trim().length === 0) {
+            return { error: "请填写所有必填字段" };
+        }
+
+        values[field] = value.trim();
+    }
+
+    const optional: { socialAccount: string | null; noteToTarget: string | null } =
+        { socialAccount: null, noteToTarget: null };
+
+    for (const field of ["socialAccount", "noteToTarget"] as const) {
+        const value = input[field];
+
+        if (value === undefined || value === null) {
+            continue;
+        }
+
+        if (typeof value !== "string") {
+            return { error: "选填字段格式无效" };
+        }
+
+        optional[field] = value.trim() || null;
+    }
+
+    return {
+        data: {
+            nickname: values.nickname!,
+            realName: values.realName!,
+            phone: values.phone!,
+            address: values.address!,
+            noteToSanta: values.noteToSanta!,
+            ...optional,
+        },
+    };
+}
 
 export async function POST(request: NextRequest) {
-    try {
-        const body = await request.json();
-        const {
-            activityId,
-            nickname,
-            socialAccount,
-            realName,
-            phone,
-            address,
-            noteToSanta,
-            noteToTarget,
-        } = body;
+    let body: unknown;
 
-        // 1. 基础校验
-        if (
-            !activityId ||
-            !nickname ||
-            !realName ||
-            !phone ||
-            !address ||
-            !noteToSanta
-        ) {
+    try {
+        body = await request.json();
+    } catch {
+        return NextResponse.json(
+            { error: "请求体不是合法的 JSON" },
+            { status: 400 }
+        );
+    }
+
+    try {
+        const { activityId } = (body ?? {}) as { activityId?: unknown };
+        const normalizedActivityId =
+            typeof activityId === "string" ? normalizeKey(activityId) : "";
+
+        if (!normalizedActivityId) {
             return NextResponse.json(
                 { error: "请填写所有必填字段" },
                 { status: 400 }
             );
         }
 
-        // 2. 检查活动有效性
+        const parsed = parseProfile(body);
+
+        if ("error" in parsed) {
+            return NextResponse.json(
+                { error: parsed.error },
+                { status: 400 }
+            );
+        }
+
+        const profile = parsed.data;
+
         const activity = await prisma.activity.findUnique({
-            where: { id: activityId },
+            where: { id: normalizedActivityId },
+            select: {
+                id: true,
+                name: true,
+                status: true,
+                deadline: true,
+                scrubbedAt: true,
+            },
         });
 
         if (!activity) {
             return NextResponse.json(
                 { error: "无效的活动邀请码" },
                 { status: 404 }
+            );
+        }
+
+        if (activity.scrubbedAt !== null) {
+            return NextResponse.json(
+                { error: "活动敏感信息已清除，无法报名" },
+                { status: 403 }
             );
         }
 
@@ -59,14 +149,14 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        // 3. 检查昵称是否重复
         const existingParticipant = await prisma.participant.findUnique({
             where: {
                 activityId_nickname: {
-                    activityId,
-                    nickname,
+                    activityId: activity.id,
+                    nickname: profile.nickname,
                 },
             },
+            select: { id: true },
         });
 
         if (existingParticipant) {
@@ -76,27 +166,24 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        // 4. 加密敏感数据
         const encryptedData = encryptParticipantData({
-            realName,
-            phone,
-            address,
+            realName: profile.realName,
+            phone: profile.phone,
+            address: profile.address,
         });
 
-        // 5. 创建参与者
         const participant = await prisma.participant.create({
             data: {
                 id: generateSecureKey(24),
-                activityId,
-                nickname,
-                socialAccount: socialAccount || "",
+                activityId: activity.id,
+                nickname: profile.nickname,
+                socialAccount: profile.socialAccount,
                 ...encryptedData,
-                noteToSanta,
-                noteToTarget: noteToTarget || "",
+                noteToSanta: profile.noteToSanta,
+                noteToTarget: profile.noteToTarget,
             },
         });
 
-        // 6. 返回结果 (Participant Key)
         return NextResponse.json({
             success: true,
             data: {
@@ -107,6 +194,16 @@ export async function POST(request: NextRequest) {
             message: "报名成功",
         });
     } catch (error) {
+        if (
+            error instanceof Prisma.PrismaClientKnownRequestError &&
+            error.code === "P2002"
+        ) {
+            return NextResponse.json(
+                { error: "该昵称在当前活动中已被使用，请换一个" },
+                { status: 409 }
+            );
+        }
+
         console.error("报名失败:", error);
         return NextResponse.json(
             { error: "报名失败，请稍后重试" },
