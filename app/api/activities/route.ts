@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { generateRandomString, removeKeyPrefix } from "@/lib/utils";
+import { generateSecureKey } from "@/lib/security";
+import { removeKeyPrefix } from "@/lib/utils";
 
 export async function POST(request: NextRequest) {
     try {
@@ -26,11 +27,11 @@ export async function POST(request: NextRequest) {
         // 创建活动
         const activity = await prisma.activity.create({
             data: {
-                id: generateRandomString(24),
+                id: generateSecureKey(24),
                 name,
                 description,
                 deadline: deadlineDate,
-                adminKey: generateRandomString(32),
+                adminKey: generateSecureKey(24),
             },
         });
 

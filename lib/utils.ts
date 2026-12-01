@@ -17,23 +17,6 @@ export const KEY_PREFIXES = {
 export type KeyType = "admin" | "invite" | "participant";
 
 /**
- * 生成随机字符串（用于生成Keys）
- */
-export function generateRandomString(length: number = 32): string {
-    const chars =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    let result = "";
-    const randomValues = new Uint8Array(length);
-    crypto.getRandomValues(randomValues);
-
-    for (let i = 0; i < length; i++) {
-        result += chars[randomValues[i] % chars.length];
-    }
-
-    return result;
-}
-
-/**
  * 为密钥添加前缀
  */
 export function addKeyPrefix(key: string, type: KeyType): string {
@@ -47,16 +30,17 @@ export function addKeyPrefix(key: string, type: KeyType): string {
 }
 
 /**
+ * 规范化密钥：去除首尾空白与已知前缀（前缀大小写不敏感，保留 Key 本体大小写）
+ */
+export function normalizeKey(key: string): string {
+    return key.trim().replace(/^(?:adm_|inv_|par_)/i, "");
+}
+
+/**
  * 去除密钥前缀
  */
 export function removeKeyPrefix(key: string): string {
-    const prefixes = Object.values(KEY_PREFIXES);
-    for (const prefix of prefixes) {
-        if (key.startsWith(prefix)) {
-            return key.slice(prefix.length);
-        }
-    }
-    return key; // 如果没有前缀，返回原值
+    return normalizeKey(key);
 }
 
 /**
@@ -73,10 +57,25 @@ export function detectKeyType(key: string): KeyType | "unknown" {
  * 验证密钥格式（支持带前缀的密钥）
  */
 export function isValidKey(key: string): boolean {
-    const keyWithoutPrefix = removeKeyPrefix(key);
+    const keyWithoutPrefix = normalizeKey(key);
     return (
         keyWithoutPrefix.length >= 20 && /^[A-Za-z0-9]+$/.test(keyWithoutPrefix)
     );
+}
+
+/**
+ * 基于参与者 Key 派生确定性票根编号（"000"–"999"）
+ */
+export function deriveTicketNumber(participantKey: string): string {
+    const normalized = normalizeKey(participantKey);
+    let hash = 2166136261;
+
+    for (let i = 0; i < normalized.length; i++) {
+        hash ^= normalized.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+    }
+
+    return String((hash >>> 0) % 1000).padStart(3, "0");
 }
 
 /**
