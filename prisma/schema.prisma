@@ -10,45 +10,51 @@ generator client {
 }
 
 enum ActivityStatus {
-  OPEN      // 报名中
-  MATCHED   // 已抽选，查看Target
-  REVEALED  // 已揭晓，查看Sender
+  OPEN // 报名中
+  MATCHED // 已抽选，查看 Target
+  REVEALED // 已揭晓，查看 Sender
 }
 
 model Activity {
-  id          String   @id @default(cuid()) // 对应 Invite Key
-  adminKey    String   @unique @default(cuid()) // 管理 Key
+  id          String         @id // 24 位 CSPRNG 字母数字（应用层生成，对应 Invite Key）
+  adminKey    String         @unique // 24 位 CSPRNG 字母数字（应用层生成，管理 Key）
   name        String
   description String?
   status      ActivityStatus @default(OPEN)
   deadline    DateTime
-  createdAt   DateTime @default(now())
+  scrubbedAt  DateTime? // 敏感信息清除时间（非空即冻结写操作）
+  createdAt   DateTime       @default(now())
 
   participants Participant[]
 }
 
 model Participant {
-  id           String   @id @default(cuid()) // 对应 Participant Key
-  activityId   String
-  nickname     String   // 昵称
+  id         String @id // 24 位 CSPRNG 字母数字（应用层生成，对应 Participant Key）
+  activityId String
+  nickname   String // 昵称
 
-  // --- 敏感信息 (存入数据库前需应用层加密) ---
-  realName     String   // 真实姓名 (加密)
-  socialAccount String  // 社交账号 (可不加密，便于房主确认身份)
-  phone        String   // 手机号 (加密)
-  address      String   // 地址 (加密)
-  // ---------------------------------------
+  // 敏感信息（写入前 AES-256-GCM 加密；擦除后物理置 null）
+  realName      String?
+  socialAccount String? // 擦除时一并物理置 null
+  phone         String?
+  address       String?
 
-  noteToSanta  String   // 给送礼人的备注（愿望清单、偏好等）
-  noteToTarget String?  // 给收礼人的备注（祝福语等）
+  noteToSanta  String // 给送礼人的备注（愿望清单）
+  noteToTarget String? // 给收礼人的祝福语（报名选填，MATCHED 阶段可改）
+
+  // 档位 A：纯状态打卡
+  sentAt     DateTime? // 我已寄出时间
+  receivedAt DateTime? // 我已收到时间
+
+  createdAt DateTime @default(now())
 
   // 关系映射
-  targetId     String?  @unique // 我要送给谁 (Self-relation ID)
-  target       Participant? @relation("GiftCircle", fields: [targetId], references: [id])
+  targetId String?      @unique // 我要送给谁（Self-relation ID）
+  target   Participant? @relation("GiftCircle", fields: [targetId], references: [id])
+  sender   Participant? @relation("GiftCircle") // 谁送给我
 
-  sender       Participant? @relation("GiftCircle") // 谁送给我
-
-  activity     Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
 
   @@unique([activityId, nickname]) // 保证同房间内昵称唯一
+  @@index([activityId])
 }

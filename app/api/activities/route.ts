@@ -26,6 +26,7 @@ export async function POST(request: NextRequest) {
         // 创建活动
         const activity = await prisma.activity.create({
             data: {
+                id: generateRandomString(24),
                 name,
                 description,
                 deadline: deadlineDate,

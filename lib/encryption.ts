@@ -80,17 +80,17 @@ export function encryptParticipantData(data: {
  * 解密参与者敏感信息
  */
 export function decryptParticipantData(data: {
-  realName: string;
-  phone: string;
-  address: string;
+  realName: string | null;
+  phone: string | null;
+  address: string | null;
 }): {
-  realName: string;
-  phone: string;
-  address: string;
+  realName: string | null;
+  phone: string | null;
+  address: string | null;
 } {
   return {
-    realName: decrypt(data.realName),
-    phone: decrypt(data.phone),
-    address: decrypt(data.address),
+    realName: data.realName ? decrypt(data.realName) : null,
+    phone: data.phone ? decrypt(data.phone) : null,
+    address: data.address ? decrypt(data.address) : null,
   };
 }

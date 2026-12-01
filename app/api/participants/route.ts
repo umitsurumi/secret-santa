@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { encryptParticipantData } from "@/lib/encryption";
-import { isActivityExpired } from "@/lib/utils";
+import { generateRandomString, isActivityExpired } from "@/lib/utils";
 
 export async function POST(request: NextRequest) {
     try {
@@ -85,6 +85,7 @@ export async function POST(request: NextRequest) {
         // 5. 创建参与者
         const participant = await prisma.participant.create({
             data: {
+                id: generateRandomString(24),
                 activityId,
                 nickname,
                 socialAccount: socialAccount || "",
