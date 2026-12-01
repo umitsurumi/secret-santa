@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addKeyPrefix, removeKeyPrefix } from "@/lib/utils";
+import { addKeyPrefix, normalizeKey, removeKeyPrefix } from "@/lib/utils";
 
 describe("key prefix helpers", () => {
     it("adds the matching prefix for each key type", () => {
@@ -17,5 +17,12 @@ describe("key prefix helpers", () => {
         expect(removeKeyPrefix("inv_ABC123")).toBe("ABC123");
         expect(removeKeyPrefix("par_ABC123")).toBe("ABC123");
         expect(removeKeyPrefix("ABC123")).toBe("ABC123");
+    });
+
+    it("strips prefixes case-insensitively but keeps the key body case", () => {
+        expect(normalizeKey("  ADM_AbC123  ")).toBe("AbC123");
+        expect(normalizeKey("Inv_AbC123")).toBe("AbC123");
+        expect(normalizeKey("PAR_AbC123")).toBe("AbC123");
+        expect(normalizeKey("adm_ADM_ABC")).toBe("ADM_ABC");
     });
 });

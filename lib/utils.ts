@@ -16,6 +16,11 @@ export const KEY_PREFIXES = {
 
 export type KeyType = "admin" | "invite" | "participant";
 
+const KEY_PREFIX_PATTERN = new RegExp(
+    `^(?:${Object.values(KEY_PREFIXES).join("|")})`,
+    "i"
+);
+
 /**
  * 为密钥添加前缀
  */
@@ -33,7 +38,7 @@ export function addKeyPrefix(key: string, type: KeyType): string {
  * 规范化密钥：去除首尾空白与已知前缀（前缀大小写不敏感，保留 Key 本体大小写）
  */
 export function normalizeKey(key: string): string {
-    return key.trim().replace(/^(?:adm_|inv_|par_)/i, "");
+    return key.trim().replace(KEY_PREFIX_PATTERN, "");
 }
 
 /**
