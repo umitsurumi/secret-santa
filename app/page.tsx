@@ -83,7 +83,7 @@ export default function Home() {
                     </Link>
 
                     <p className="text-center text-white/40 text-xs mt-4">
-                        无需注册 · 加密存储 · 结束后清除敏感信息留祝福
+                        无需注册 · 加密存储 · 结束后清除敏感信息留祝福 · 30 天自动兜底清理
                     </p>
                 </div>
             </div>

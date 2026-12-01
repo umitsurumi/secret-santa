@@ -207,6 +207,7 @@ curl -i -H "Authorization: Bearer $CRON_SECRET" https://your-domain.com/api/cron
 * **Algorithm**：AES-256-GCM，标准 12 字节 IV；服务端密钥比较使用 Node.js `timingSafeEqual`。
 * **Scope**：`realName`、`phone`、`address` 在存入 PostgreSQL 之前会被加密，读取时仅在特定 API 鉴权通过后解密返回；`socialAccount` 作为社交联系方式仅供房主与相关玩家查看，擦除时物理置 `null`。
 * **鉴权**：管理与参与者接口通过 `X-Admin-Key` / `X-Participant-Key` Header 鉴权，Cron 接口通过 `Authorization: Bearer $CRON_SECRET` 鉴权，均不通过 URL 查询参数传递 Key。
+* **救急 Key 的权限**：房主后台会展示每位玩家的 Participant Key，供换设备或丢失凭证时找回身份；该 Key 可查看对应玩家本人及其匹配对象的资料（含联系方式），权限较高，请仅与可信房主共享活动，房主也不应滥用。
 * **擦除**：房主可随时触发敏感信息擦除，将 `realName`、`phone`、`address`、`socialAccount` 物理置 `null`（连密文都不保留），仅保留昵称、愿望清单、祝福语、匹配关系与打卡时间。
 * **兜底**：截止时间超过 30 天且未擦除的活动，会由 `/api/cron/scrub` 自动执行同一套擦除逻辑。
 * **冻结**：擦除后禁止新报名、修改资料、修改祝福语、抽选、打卡与移除参与者；纪念页仍可只读浏览。
