@@ -22,9 +22,9 @@ export function getErrorMessage(error: unknown): string {
 }
 
 /**
- * 密钥前缀定义
+ * 密钥前缀定义（仅本模块内部使用）
  */
-export const KEY_PREFIXES = {
+const KEY_PREFIXES = {
     ADMIN: "adm_",
     INVITE: "inv_",
     PARTICIPANT: "par_",

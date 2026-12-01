@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@/lib/generated/prisma/client";
+import type { ActivityStatus } from "@/lib/generated/prisma/enums";
 import {
     getAdminKeyFromRequest,
     getParticipantKeyFromRequest,
@@ -128,4 +129,21 @@ export function isNicknameConflict(error: unknown): boolean {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === "P2002"
     );
+}
+
+/**
+ * 事务内锁定目标 Activity 并校验状态：no-op 写入会持有行锁，
+ * 与并发抽选/擦除的 UPDATE 互斥；count === 1 表示仍满足状态且未擦除。
+ */
+export async function lockUnscrubbedActivity(
+    tx: Prisma.TransactionClient,
+    activityId: string,
+    status: ActivityStatus | { in: ActivityStatus[] }
+): Promise<boolean> {
+    const locked = await tx.activity.updateMany({
+        where: { id: activityId, status, scrubbedAt: null },
+        data: { scrubbedAt: null },
+    });
+
+    return locked.count === 1;
 }

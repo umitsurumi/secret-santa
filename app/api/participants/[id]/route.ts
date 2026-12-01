@@ -3,7 +3,10 @@ import {
     getAdminKeyFromRequest,
     getParticipantKeyFromRequest,
 } from "@/lib/api-auth";
-import { isNicknameConflict } from "@/lib/api-guards";
+import {
+    isNicknameConflict,
+    lockUnscrubbedActivity,
+} from "@/lib/api-guards";
 import { prisma } from "@/lib/db";
 import { encryptParticipantData } from "@/lib/encryption";
 import { parseProfile } from "@/lib/participant-profile";
@@ -122,25 +125,49 @@ export async function PUT(
             address: profile.address,
         });
 
-        // 原子条件更新：数据库同时校验活动仍为 OPEN 且未擦除，
+        // 同一事务内先锁 Activity（OPEN 且未擦除）再写参与者：
         // 阻断鉴权后并发抽选/擦除瞬间写入敏感资料
-        const updated = await prisma.participant.updateMany({
-            where: {
-                id: participant.id,
-                activity: { status: "OPEN", scrubbedAt: null },
-            },
-            data: {
-                nickname: profile.nickname,
-                socialAccount: profile.socialAccount,
-                ...encryptedData,
-                noteToSanta: profile.noteToSanta,
-                noteToTarget: profile.noteToTarget,
-            },
+        const result = await prisma.$transaction(async (tx) => {
+            const locked = await lockUnscrubbedActivity(
+                tx,
+                participant.activityId,
+                "OPEN"
+            );
+
+            if (!locked) {
+                return {
+                    ok: false as const,
+                    error: "活动已抽选或敏感信息已清除，无法修改资料",
+                };
+            }
+
+            const updated = await tx.participant.updateMany({
+                where: {
+                    id: participant.id,
+                    activity: { status: "OPEN", scrubbedAt: null },
+                },
+                data: {
+                    nickname: profile.nickname,
+                    socialAccount: profile.socialAccount,
+                    ...encryptedData,
+                    noteToSanta: profile.noteToSanta,
+                    noteToTarget: profile.noteToTarget,
+                },
+            });
+
+            if (updated.count === 0) {
+                return {
+                    ok: false as const,
+                    error: "活动已抽选或敏感信息已清除，无法修改资料",
+                };
+            }
+
+            return { ok: true as const };
         });
 
-        if (updated.count === 0) {
+        if (!result.ok) {
             return NextResponse.json(
-                { error: "活动已抽选或敏感信息已清除，无法修改资料" },
+                { error: result.error },
                 { status: 403 }
             );
         }
@@ -238,18 +265,42 @@ export async function DELETE(
             );
         }
 
-        // 原子条件删除：数据库同时校验活动仍为 OPEN 且未擦除，
+        // 同一事务内先锁 Activity（OPEN 且未擦除）再删参与者：
         // 阻断鉴权后并发抽选/擦除打断已抽选的送礼环或残留资料
-        const deleted = await prisma.participant.deleteMany({
-            where: {
-                id: participant.id,
-                activity: { status: "OPEN", scrubbedAt: null },
-            },
+        const result = await prisma.$transaction(async (tx) => {
+            const locked = await lockUnscrubbedActivity(
+                tx,
+                participant.activityId,
+                "OPEN"
+            );
+
+            if (!locked) {
+                return {
+                    ok: false as const,
+                    error: "活动已抽选或敏感信息已清除，无法移除参与者",
+                };
+            }
+
+            const deleted = await tx.participant.deleteMany({
+                where: {
+                    id: participant.id,
+                    activity: { status: "OPEN", scrubbedAt: null },
+                },
+            });
+
+            if (deleted.count === 0) {
+                return {
+                    ok: false as const,
+                    error: "活动已抽选或敏感信息已清除，无法移除参与者",
+                };
+            }
+
+            return { ok: true as const };
         });
 
-        if (deleted.count === 0) {
+        if (!result.ok) {
             return NextResponse.json(
-                { error: "活动已抽选或敏感信息已清除，无法移除参与者" },
+                { error: result.error },
                 { status: 403 }
             );
         }

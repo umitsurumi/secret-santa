@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireParticipantKey } from "@/lib/api-guards";
+import {
+    lockUnscrubbedActivity,
+    requireParticipantKey,
+} from "@/lib/api-guards";
 import { prisma } from "@/lib/db";
 
 const MAX_NOTE_LENGTH = 1000;
@@ -19,6 +22,7 @@ export async function PATCH(request: NextRequest) {
             include: {
                 activity: {
                     select: {
+                        id: true,
                         status: true,
                         scrubbedAt: true,
                     },
@@ -83,20 +87,68 @@ export async function PATCH(request: NextRequest) {
             );
         }
 
-        const updated = await prisma.participant.update({
-            where: { id: participant.id },
-            data: {
-                noteToTarget: trimmedNote || null,
-            },
-            select: {
-                noteToTarget: true,
-            },
+        // 同一事务内先锁 MATCHED 且未擦除的 Activity，再写祝福语：
+        // 阻断鉴权后并发擦除/公开送礼人瞬间落库
+        const result = await prisma.$transaction(async (tx) => {
+            const locked = await lockUnscrubbedActivity(
+                tx,
+                participant.activity.id,
+                "MATCHED"
+            );
+
+            if (!locked) {
+                const current = await tx.activity.findUnique({
+                    where: { id: participant.activity.id },
+                    select: { status: true, scrubbedAt: true },
+                });
+
+                if (!current || current.scrubbedAt !== null) {
+                    return {
+                        ok: false as const,
+                        status: 403,
+                        error: "活动敏感信息已清除，无法修改祝福语",
+                    };
+                }
+
+                if (current.status === "REVEALED") {
+                    return {
+                        ok: false as const,
+                        status: 403,
+                        error: "送礼人已公开，祝福语已锁定",
+                    };
+                }
+
+                return {
+                    ok: false as const,
+                    status: 400,
+                    error: "报名阶段请通过资料修改接口更新祝福语",
+                };
+            }
+
+            const updated = await tx.participant.update({
+                where: { id: participant.id },
+                data: {
+                    noteToTarget: trimmedNote || null,
+                },
+                select: {
+                    noteToTarget: true,
+                },
+            });
+
+            return { ok: true as const, noteToTarget: updated.noteToTarget };
         });
+
+        if (!result.ok) {
+            return NextResponse.json(
+                { error: result.error },
+                { status: result.status }
+            );
+        }
 
         return NextResponse.json({
             success: true,
             data: {
-                noteToTarget: updated.noteToTarget,
+                noteToTarget: result.noteToTarget,
             },
         });
     } catch (error) {

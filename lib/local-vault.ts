@@ -4,7 +4,7 @@ import { normalizeKey } from "@/lib/utils";
  * 本机多身份凭证仓库的 localStorage key。
  * 单 key 存储房主活动列表、玩家票根列表与当前激活票根指针。
  */
-export const LOCAL_VAULT_STORAGE_KEY = "secret_santa_vault_v1";
+const LOCAL_VAULT_STORAGE_KEY = "secret_santa_vault_v1";
 
 export interface HostSession {
     activityId: string;

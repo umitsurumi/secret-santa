@@ -1,15 +1,27 @@
 import { NextRequest } from "next/server";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const dbMock = vi.hoisted(() => ({
-    prisma: {
+const dbMock = vi.hoisted(() => {
+    const tx = {
+        activity: {
+            updateMany: vi.fn(),
+        },
         participant: {
-            findUnique: vi.fn(),
             updateMany: vi.fn(),
             deleteMany: vi.fn(),
         },
-    },
-}));
+    };
+
+    return {
+        tx,
+        prisma: {
+            participant: {
+                findUnique: vi.fn(),
+            },
+            $transaction: vi.fn(),
+        },
+    };
+});
 
 vi.mock("@/lib/db", () => dbMock);
 
@@ -18,6 +30,7 @@ import { DELETE, PUT } from "@/app/api/participants/[id]/route";
 
 const ADMIN_KEY = "Adm1nKeyForDeleteTests01";
 const PARTICIPANT_KEY = "Part1c1pantKeyForTests01";
+const ACTIVITY_ID = "act_test";
 const { ENCRYPTION_KEY: ORIGINAL_ENCRYPTION_KEY } = process.env;
 
 beforeEach(() => {
@@ -33,9 +46,21 @@ afterAll(() => {
     }
 });
 
+const ACTIVITY_LOCK = {
+    where: { id: ACTIVITY_ID, status: "OPEN", scrubbedAt: null },
+    data: { scrubbedAt: null },
+};
+
 const OPEN_ACTIVITY_GUARD = {
     activity: { status: "OPEN", scrubbedAt: null },
 };
+
+function useTransaction() {
+    dbMock.prisma.$transaction.mockImplementation(
+        async (callback: (client: typeof dbMock.tx) => Promise<unknown>) =>
+            callback(dbMock.tx)
+    );
+}
 
 function deleteRequest(headers: Record<string, string> = {}) {
     return new NextRequest("http://localhost/api/participants/par_test", {
@@ -63,7 +88,7 @@ function participant(overrides: {
 } = {}) {
     return {
         id: PARTICIPANT_KEY,
-        activityId: "act_test",
+        activityId: ACTIVITY_ID,
         nickname: "圣诞老人",
         activity: {
             adminKey: overrides.adminKey ?? ADMIN_KEY,
@@ -86,7 +111,9 @@ const validProfile = {
 describe("DELETE /api/participants/[id] 鉴权顺序", () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        dbMock.prisma.participant.deleteMany.mockResolvedValue({ count: 1 });
+        useTransaction();
+        dbMock.tx.activity.updateMany.mockResolvedValue({ count: 1 });
+        dbMock.tx.participant.deleteMany.mockResolvedValue({ count: 1 });
     });
 
     it("两个 Header 都缺失时直接返回 401，且不查询参与者", async () => {
@@ -94,6 +121,7 @@ describe("DELETE /api/participants/[id] 鉴权顺序", () => {
 
         expect(response.status).toBe(401);
         expect(dbMock.prisma.participant.findUnique).not.toHaveBeenCalled();
+        expect(dbMock.prisma.$transaction).not.toHaveBeenCalled();
     });
 
     it("Admin Key 错误时返回 403", async () => {
@@ -105,7 +133,8 @@ describe("DELETE /api/participants/[id] 鉴权顺序", () => {
         );
 
         expect(response.status).toBe(403);
-        expect(dbMock.prisma.participant.deleteMany).not.toHaveBeenCalled();
+        expect(dbMock.prisma.$transaction).not.toHaveBeenCalled();
+        expect(dbMock.tx.participant.deleteMany).not.toHaveBeenCalled();
     });
 
     it("正确的 Admin Key 可以移除参与者", async () => {
@@ -117,7 +146,10 @@ describe("DELETE /api/participants/[id] 鉴权顺序", () => {
         );
 
         expect(response.status).toBe(200);
-        expect(dbMock.prisma.participant.deleteMany).toHaveBeenCalledWith({
+        expect(dbMock.tx.activity.updateMany).toHaveBeenCalledWith(
+            ACTIVITY_LOCK
+        );
+        expect(dbMock.tx.participant.deleteMany).toHaveBeenCalledWith({
             where: { id: PARTICIPANT_KEY, ...OPEN_ACTIVITY_GUARD },
         });
     });
@@ -131,7 +163,10 @@ describe("DELETE /api/participants/[id] 鉴权顺序", () => {
         );
 
         expect(response.status).toBe(200);
-        expect(dbMock.prisma.participant.deleteMany).toHaveBeenCalledWith({
+        expect(dbMock.tx.activity.updateMany).toHaveBeenCalledWith(
+            ACTIVITY_LOCK
+        );
+        expect(dbMock.tx.participant.deleteMany).toHaveBeenCalledWith({
             where: { id: PARTICIPANT_KEY, ...OPEN_ACTIVITY_GUARD },
         });
     });
@@ -147,7 +182,8 @@ describe("DELETE /api/participants/[id] 鉴权顺序", () => {
         );
 
         expect(response.status).toBe(403);
-        expect(dbMock.prisma.participant.deleteMany).not.toHaveBeenCalled();
+        expect(dbMock.prisma.$transaction).not.toHaveBeenCalled();
+        expect(dbMock.tx.participant.deleteMany).not.toHaveBeenCalled();
     });
 
     it("活动已擦除时返回 403", async () => {
@@ -161,12 +197,28 @@ describe("DELETE /api/participants/[id] 鉴权顺序", () => {
         );
 
         expect(response.status).toBe(403);
-        expect(dbMock.prisma.participant.deleteMany).not.toHaveBeenCalled();
+        expect(dbMock.prisma.$transaction).not.toHaveBeenCalled();
+        expect(dbMock.tx.participant.deleteMany).not.toHaveBeenCalled();
     });
 
-    it("鉴权后活动被并发抽选或擦除导致 deleteMany 落空时返回 403", async () => {
+    it("鉴权后 Activity 行锁落空时返回 403 且不删除参与者", async () => {
         dbMock.prisma.participant.findUnique.mockResolvedValue(participant());
-        dbMock.prisma.participant.deleteMany.mockResolvedValue({ count: 0 });
+        dbMock.tx.activity.updateMany.mockResolvedValue({ count: 0 });
+
+        const response = await DELETE(
+            deleteRequest({ "x-participant-key": PARTICIPANT_KEY }),
+            params()
+        );
+        const body = (await response.json()) as { error: string };
+
+        expect(response.status).toBe(403);
+        expect(body.error).toContain("无法移除参与者");
+        expect(dbMock.tx.participant.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it("删除时参与者条件落空返回 403", async () => {
+        dbMock.prisma.participant.findUnique.mockResolvedValue(participant());
+        dbMock.tx.participant.deleteMany.mockResolvedValue({ count: 0 });
 
         const response = await DELETE(
             deleteRequest({ "x-participant-key": PARTICIPANT_KEY }),
@@ -177,12 +229,30 @@ describe("DELETE /api/participants/[id] 鉴权顺序", () => {
         const body = (await response.json()) as { error: string };
         expect(body.error).toContain("无法移除参与者");
     });
+
+    it("先锁 Activity 再删除参与者", async () => {
+        dbMock.prisma.participant.findUnique.mockResolvedValue(participant());
+
+        await DELETE(
+            deleteRequest({ "x-participant-key": PARTICIPANT_KEY }),
+            params()
+        );
+
+        const lockOrder =
+            dbMock.tx.activity.updateMany.mock.invocationCallOrder[0];
+        const deleteOrder =
+            dbMock.tx.participant.deleteMany.mock.invocationCallOrder[0];
+
+        expect(deleteOrder).toBeGreaterThan(lockOrder);
+    });
 });
 
 describe("PUT /api/participants/[id] 状态守卫", () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        dbMock.prisma.participant.updateMany.mockResolvedValue({ count: 1 });
+        useTransaction();
+        dbMock.tx.activity.updateMany.mockResolvedValue({ count: 1 });
+        dbMock.tx.participant.updateMany.mockResolvedValue({ count: 1 });
     });
 
     it("缺少 Participant Key 时返回 401", async () => {
@@ -190,6 +260,7 @@ describe("PUT /api/participants/[id] 状态守卫", () => {
 
         expect(response.status).toBe(401);
         expect(dbMock.prisma.participant.findUnique).not.toHaveBeenCalled();
+        expect(dbMock.prisma.$transaction).not.toHaveBeenCalled();
     });
 
     it("Participant Key 错误时返回 403", async () => {
@@ -201,10 +272,11 @@ describe("PUT /api/participants/[id] 状态守卫", () => {
         );
 
         expect(response.status).toBe(403);
-        expect(dbMock.prisma.participant.updateMany).not.toHaveBeenCalled();
+        expect(dbMock.prisma.$transaction).not.toHaveBeenCalled();
+        expect(dbMock.tx.participant.updateMany).not.toHaveBeenCalled();
     });
 
-    it("OPEN 且未擦除时更新资料", async () => {
+    it("OPEN 且未擦除时先锁 Activity 再更新资料", async () => {
         dbMock.prisma.participant.findUnique.mockResolvedValue(participant());
 
         const response = await PUT(
@@ -213,7 +285,10 @@ describe("PUT /api/participants/[id] 状态守卫", () => {
         );
 
         expect(response.status).toBe(200);
-        expect(dbMock.prisma.participant.updateMany).toHaveBeenCalledWith({
+        expect(dbMock.tx.activity.updateMany).toHaveBeenCalledWith(
+            ACTIVITY_LOCK
+        );
+        expect(dbMock.tx.participant.updateMany).toHaveBeenCalledWith({
             where: { id: PARTICIPANT_KEY, ...OPEN_ACTIVITY_GUARD },
             data: expect.objectContaining({
                 nickname: "圣诞老人",
@@ -222,6 +297,13 @@ describe("PUT /api/participants/[id] 状态守卫", () => {
                 noteToTarget: null,
             }),
         });
+
+        const lockOrder =
+            dbMock.tx.activity.updateMany.mock.invocationCallOrder[0];
+        const updateOrder =
+            dbMock.tx.participant.updateMany.mock.invocationCallOrder[0];
+
+        expect(updateOrder).toBeGreaterThan(lockOrder);
     });
 
     it("活动已抽选时返回 403 且不写入", async () => {
@@ -235,12 +317,28 @@ describe("PUT /api/participants/[id] 状态守卫", () => {
         );
 
         expect(response.status).toBe(403);
-        expect(dbMock.prisma.participant.updateMany).not.toHaveBeenCalled();
+        expect(dbMock.prisma.$transaction).not.toHaveBeenCalled();
+        expect(dbMock.tx.participant.updateMany).not.toHaveBeenCalled();
     });
 
-    it("鉴权后活动被并发抽选或擦除导致 updateMany 落空时返回 403", async () => {
+    it("鉴权后 Activity 行锁落空时返回 403 且不写资料", async () => {
         dbMock.prisma.participant.findUnique.mockResolvedValue(participant());
-        dbMock.prisma.participant.updateMany.mockResolvedValue({ count: 0 });
+        dbMock.tx.activity.updateMany.mockResolvedValue({ count: 0 });
+
+        const response = await PUT(
+            putRequest(validProfile, { "x-participant-key": PARTICIPANT_KEY }),
+            params()
+        );
+
+        expect(response.status).toBe(403);
+        const body = (await response.json()) as { error: string };
+        expect(body.error).toContain("无法修改资料");
+        expect(dbMock.tx.participant.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("更新时参与者条件落空返回 403", async () => {
+        dbMock.prisma.participant.findUnique.mockResolvedValue(participant());
+        dbMock.tx.participant.updateMany.mockResolvedValue({ count: 0 });
 
         const response = await PUT(
             putRequest(validProfile, { "x-participant-key": PARTICIPANT_KEY }),
@@ -254,7 +352,7 @@ describe("PUT /api/participants/[id] 状态守卫", () => {
 
     it("昵称唯一约束冲突（P2002）返回 409", async () => {
         dbMock.prisma.participant.findUnique.mockResolvedValue(participant());
-        dbMock.prisma.participant.updateMany.mockRejectedValue(
+        dbMock.tx.participant.updateMany.mockRejectedValue(
             new Prisma.PrismaClientKnownRequestError(
                 "Unique constraint failed on the fields: (`activityId`,`nickname`)",
                 { code: "P2002", clientVersion: "7.10.1" }

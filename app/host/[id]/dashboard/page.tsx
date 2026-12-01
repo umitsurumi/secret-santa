@@ -310,21 +310,30 @@ export default function HostDashboard() {
         setIsSpoilerMode(true);
     };
 
-    const handleStartMatching = () => {
-        if (!activity) {
-            return;
-        }
+    /**
+     * 仅在活动数据就绪时执行处理函数，避免每个 handler 重复 if (!activity) return
+     */
+    const withActivity =
+        <A extends unknown[]>(
+            handler: (activity: Activity, ...args: A) => void | Promise<void>
+        ) =>
+        (...args: A): void => {
+            if (!activity) {
+                return;
+            }
+
+            void handler(activity, ...args);
+        };
+
+    const handleStartMatching = withActivity((activity) => {
         if (activity.participants.length < 2) {
             toast.info("至少需要 2 名参与者才能抽选");
             return;
         }
         setPendingAction({ type: "match" });
-    };
+    });
 
-    const runMatching = async () => {
-        if (!activity) {
-            return;
-        }
+    const runMatching = withActivity(async (activity) => {
         setIsMatching(true);
         try {
             const res = await fetch(`/api/activities/${activity.id}/match`, {
@@ -351,12 +360,9 @@ export default function HostDashboard() {
         } finally {
             setIsMatching(false);
         }
-    };
+    });
 
-    const runPublish = async () => {
-        if (!activity) {
-            return;
-        }
+    const runPublish = withActivity(async (activity) => {
         setIsPublishing(true);
         try {
             const res = await fetch(`/api/activities/${activity.id}`, {
@@ -383,12 +389,9 @@ export default function HostDashboard() {
         } finally {
             setIsPublishing(false);
         }
-    };
+    });
 
-    const runScrub = async () => {
-        if (!activity) {
-            return;
-        }
+    const runScrub = withActivity(async (activity) => {
         setIsScrubbing(true);
         try {
             const res = await fetch(`/api/activities/${activity.id}/scrub`, {
@@ -413,7 +416,7 @@ export default function HostDashboard() {
         } finally {
             setIsScrubbing(false);
         }
-    };
+    });
 
     const runKick = async (participant: Participant) => {
         setKickingId(participant.id);
@@ -440,10 +443,7 @@ export default function HostDashboard() {
         }
     };
 
-    const handleSaveDeadline = async () => {
-        if (!activity) {
-            return;
-        }
+    const handleSaveDeadline = withActivity(async (activity) => {
         if (!deadlineInput) {
             toast.error("请选择新的截止时间");
             return;
@@ -483,12 +483,9 @@ export default function HostDashboard() {
         } finally {
             setIsSavingDeadline(false);
         }
-    };
+    });
 
-    const handleUpdateDescription = async () => {
-        if (!activity) {
-            return;
-        }
+    const handleUpdateDescription = withActivity(async (activity) => {
         setIsUpdatingDescription(true);
         try {
             const res = await fetch(`/api/activities/${activity.id}`, {
@@ -515,24 +512,18 @@ export default function HostDashboard() {
         } finally {
             setIsUpdatingDescription(false);
         }
-    };
+    });
 
-    const handleToggleDescriptionEditing = () => {
-        if (!activity) {
-            return;
-        }
+    const handleToggleDescriptionEditing = withActivity((activity) => {
         if (!isEditingDescription) {
             setEditedDescription(activity.description ?? "");
             setIsEditingDescription(true);
         } else {
             setIsEditingDescription(false);
         }
-    };
+    });
 
-    const handleLoadMatches = async () => {
-        if (!activity) {
-            return;
-        }
+    const handleLoadMatches = withActivity(async (activity) => {
         setIsLoadingMatches(true);
         try {
             const res = await fetch(
@@ -559,7 +550,7 @@ export default function HostDashboard() {
         } finally {
             setIsLoadingMatches(false);
         }
-    };
+    });
 
     if (!keyReady) {
         return (

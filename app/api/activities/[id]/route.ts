@@ -1,8 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdminActivity } from "@/lib/api-guards";
+import {
+    lockUnscrubbedActivity,
+    requireAdminActivity,
+} from "@/lib/api-guards";
 import { prisma } from "@/lib/db";
 import type { ActivityStatus } from "@/lib/generated/prisma/enums";
 import { normalizeKey } from "@/lib/utils";
+
+const ACTIVITY_RESULT_SELECT = {
+    id: true,
+    name: true,
+    description: true,
+    status: true,
+    deadline: true,
+    scrubbedAt: true,
+    createdAt: true,
+} as const;
 
 export async function GET(
     _request: NextRequest,
@@ -171,19 +184,69 @@ export async function PATCH(
             );
         }
 
-        const updatedActivity = await prisma.activity.update({
-            where: { id: activityId },
-            data: updateData,
-            select: {
-                id: true,
-                name: true,
-                description: true,
-                status: true,
-                deadline: true,
-                scrubbedAt: true,
-                createdAt: true,
-            },
+        // MATCHED -> REVEALED 允许已擦除：条件更新保证只从 MATCHED 流转
+        if (updateData.status === "REVEALED") {
+            const transitioned = await prisma.activity.updateMany({
+                where: { id: activityId, status: "MATCHED" },
+                data: { status: "REVEALED" },
+            });
+
+            if (transitioned.count === 0) {
+                return NextResponse.json(
+                    { error: "活动状态已变化，请刷新后重试" },
+                    { status: 409 }
+                );
+            }
+
+            const updatedActivity = await prisma.activity.findUnique({
+                where: { id: activityId },
+                select: ACTIVITY_RESULT_SELECT,
+            });
+
+            if (!updatedActivity) {
+                return NextResponse.json(
+                    { error: "活动不存在" },
+                    { status: 404 }
+                );
+            }
+
+            return NextResponse.json({
+                success: true,
+                data: updatedActivity,
+                message: "活动已更新",
+            });
+        }
+
+        // 截止时间/描述修改：事务内先锁 OPEN 且未擦除的 Activity 再写入
+        const updatedActivity = await prisma.$transaction(async (tx) => {
+            const locked = await lockUnscrubbedActivity(
+                tx,
+                activityId,
+                "OPEN"
+            );
+
+            if (!locked) {
+                return null;
+            }
+
+            return tx.activity.update({
+                where: { id: activityId },
+                data: updateData,
+                select: ACTIVITY_RESULT_SELECT,
+            });
         });
+
+        if (!updatedActivity) {
+            return NextResponse.json(
+                {
+                    error:
+                        updateData.deadline !== undefined
+                            ? "活动已抽选或敏感信息已清除，无法修改截止时间"
+                            : "活动已抽选或敏感信息已清除，无法修改活动描述",
+                },
+                { status: 403 }
+            );
+        }
 
         return NextResponse.json({
             success: true,

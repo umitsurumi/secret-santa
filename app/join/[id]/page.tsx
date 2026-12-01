@@ -13,9 +13,9 @@ import {
     Sparkles,
 } from "lucide-react";
 import {
+    getFirstMissingRequiredField,
     parseProfile,
     REQUIRED_FIELD_LABELS,
-    REQUIRED_FIELDS,
 } from "@/lib/participant-profile";
 import { isActivityExpired, normalizeKey } from "@/lib/utils";
 import {
@@ -186,20 +186,10 @@ export default function RegistrationPage({
             return;
         }
 
-        const payload = {
-            nickname: formData.nickname.trim(),
-            socialAccount: formData.socialAccount.trim(),
-            realName: formData.realName.trim(),
-            phone: formData.phone.trim(),
-            address: formData.address.trim(),
-            noteToSanta: formData.noteToSanta.trim(),
-            noteToTarget: formData.noteToTarget.trim(),
-        };
-
-        const parsed = parseProfile(payload);
+        const parsed = parseProfile(formData);
 
         if ("error" in parsed) {
-            const missing = REQUIRED_FIELDS.find((field) => !payload[field]);
+            const missing = getFirstMissingRequiredField(formData);
             setError(
                 missing
                     ? `请填写${REQUIRED_FIELD_LABELS[missing]}`

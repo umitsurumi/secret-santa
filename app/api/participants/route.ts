@@ -1,10 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isNicknameConflict } from "@/lib/api-guards";
+import {
+    isNicknameConflict,
+    lockUnscrubbedActivity,
+} from "@/lib/api-guards";
 import { prisma } from "@/lib/db";
 import { encryptParticipantData } from "@/lib/encryption";
 import { parseProfile } from "@/lib/participant-profile";
 import { generateSecureKey } from "@/lib/security";
 import { isActivityExpired, normalizeKey } from "@/lib/utils";
+
+const fail = (status: number, error: string) =>
+    ({ ok: false as const, status, error });
 
 export async function POST(request: NextRequest) {
     let body: unknown;
@@ -49,20 +55,14 @@ export async function POST(request: NextRequest) {
 
         const participantId = generateSecureKey(24);
 
-        // 活动校验与创建放在同一事务，并在开头对 Activity 行加共享锁：
+        // 活动校验与创建放在同一事务，并在开头锁定 OPEN 且未擦除的 Activity：
         // 与抽选/擦除对同一行的 UPDATE 互斥，避免校验通过后活动被并发抽选或擦除
         const result = await prisma.$transaction(async (tx) => {
-            const lockedActivity = await tx.$queryRaw<Array<{ id: string }>>`
-                SELECT id FROM "Activity" WHERE id = ${normalizedActivityId} FOR SHARE
-            `;
-
-            if (lockedActivity.length === 0) {
-                return {
-                    ok: false as const,
-                    status: 404,
-                    error: "无效的活动邀请码",
-                };
-            }
+            const locked = await lockUnscrubbedActivity(
+                tx,
+                normalizedActivityId,
+                "OPEN"
+            );
 
             const activity = await tx.activity.findUnique({
                 where: { id: normalizedActivityId },
@@ -76,35 +76,19 @@ export async function POST(request: NextRequest) {
             });
 
             if (!activity) {
-                return {
-                    ok: false as const,
-                    status: 404,
-                    error: "无效的活动邀请码",
-                };
+                return fail(404, "无效的活动邀请码");
             }
 
-            if (activity.scrubbedAt !== null) {
-                return {
-                    ok: false as const,
-                    status: 403,
-                    error: "活动敏感信息已清除，无法报名",
-                };
-            }
+            if (!locked) {
+                if (activity.scrubbedAt !== null) {
+                    return fail(403, "活动敏感信息已清除，无法报名");
+                }
 
-            if (activity.status !== "OPEN") {
-                return {
-                    ok: false as const,
-                    status: 403,
-                    error: "活动已停止报名",
-                };
+                return fail(403, "活动已停止报名");
             }
 
             if (isActivityExpired(activity.deadline)) {
-                return {
-                    ok: false as const,
-                    status: 403,
-                    error: "活动报名已截止",
-                };
+                return fail(403, "活动报名已截止");
             }
 
             const existingParticipant = await tx.participant.findUnique({
@@ -118,11 +102,7 @@ export async function POST(request: NextRequest) {
             });
 
             if (existingParticipant) {
-                return {
-                    ok: false as const,
-                    status: 409,
-                    error: "该昵称在当前活动中已被使用，请换一个",
-                };
+                return fail(409, "该昵称在当前活动中已被使用，请换一个");
             }
 
             const participant = await tx.participant.create({

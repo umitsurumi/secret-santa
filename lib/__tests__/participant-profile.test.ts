@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { parseProfile } from "@/lib/participant-profile";
+import {
+  getFirstMissingRequiredField,
+  parseProfile
+} from "@/lib/participant-profile";
 
 const validProfile = {
     nickname: "  小明  ",
@@ -85,5 +88,25 @@ describe("parseProfile", () => {
     it("非对象请求体返回错误", () => {
         expect(parseProfile(null)).toEqual({ error: "请填写所有必填字段" });
         expect(parseProfile("bad")).toEqual({ error: "请填写所有必填字段" });
+    });
+});
+
+describe("getFirstMissingRequiredField", () => {
+    it("返回第一个空白或缺失的必填字段", () => {
+        expect(getFirstMissingRequiredField(validProfile)).toBeNull();
+        expect(
+            getFirstMissingRequiredField({ ...validProfile, nickname: "   " })
+        ).toBe("nickname");
+        expect(
+            getFirstMissingRequiredField({ ...validProfile, phone: "" })
+        ).toBe("phone");
+        expect(getFirstMissingRequiredField({ nickname: "小明" })).toBe(
+            "realName"
+        );
+    });
+
+    it("非对象输入视为缺失第一个必填字段", () => {
+        expect(getFirstMissingRequiredField(null)).toBe("nickname");
+        expect(getFirstMissingRequiredField("bad")).toBe("nickname");
     });
 });

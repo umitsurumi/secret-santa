@@ -1,4 +1,4 @@
-export const REQUIRED_FIELDS = [
+const REQUIRED_FIELDS = [
     "nickname",
     "realName",
     "phone",
@@ -27,26 +27,42 @@ export interface ParticipantProfileInput {
 }
 
 /**
+ * 返回第一个缺失或纯空白的必填字段，便于表单给出「请填写昵称」等具体文案
+ */
+export function getFirstMissingRequiredField(
+    input: unknown
+): RequiredField | null {
+    const record =
+        input && typeof input === "object"
+            ? (input as Record<string, unknown>)
+            : null;
+
+    for (const field of REQUIRED_FIELDS) {
+        const value = record?.[field];
+
+        if (typeof value !== "string" || value.trim().length === 0) {
+            return field;
+        }
+    }
+
+    return null;
+}
+
+/**
  * 解析并校验资料：必填字段 trim 后不可为空，选填字段空串统一转 null
  */
 export function parseProfile(
     body: unknown
 ): { data: ParticipantProfileInput } | { error: string } {
-    if (!body || typeof body !== "object") {
+    if (getFirstMissingRequiredField(body) !== null) {
         return { error: "请填写所有必填字段" };
     }
 
     const input = body as Record<string, unknown>;
-    const values: Partial<Record<(typeof REQUIRED_FIELDS)[number], string>> = {};
+    const values = {} as Record<RequiredField, string>;
 
     for (const field of REQUIRED_FIELDS) {
-        const value = input[field];
-
-        if (typeof value !== "string" || value.trim().length === 0) {
-            return { error: "请填写所有必填字段" };
-        }
-
-        values[field] = value.trim();
+        values[field] = (input[field] as string).trim();
     }
 
     const optional: {
@@ -70,11 +86,11 @@ export function parseProfile(
 
     return {
         data: {
-            nickname: values.nickname!,
-            realName: values.realName!,
-            phone: values.phone!,
-            address: values.address!,
-            noteToSanta: values.noteToSanta!,
+            nickname: values.nickname,
+            realName: values.realName,
+            phone: values.phone,
+            address: values.address,
+            noteToSanta: values.noteToSanta,
             ...optional,
         },
     };

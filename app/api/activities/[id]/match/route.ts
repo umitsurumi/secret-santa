@@ -1,6 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdminActivity } from "@/lib/api-guards";
+import { Prisma } from "@/lib/generated/prisma/client";
 import { MatchingError, performMatching } from "@/lib/matching";
+
+/** 并发写入或事务冲突：重试通常即可成功，不应吞成 500 */
+const CONCURRENT_PRISMA_ERROR_CODES = new Set([
+    "P2025",
+    "P2034",
+    "P2028",
+    "P2002",
+]);
 
 export async function POST(
     request: NextRequest,
@@ -78,6 +87,16 @@ export async function POST(
                 case "INVALID_MATCHING":
                     break;
             }
+        }
+
+        if (
+            error instanceof Prisma.PrismaClientKnownRequestError &&
+            CONCURRENT_PRISMA_ERROR_CODES.has(error.code)
+        ) {
+            return NextResponse.json(
+                { error: "抽选请求繁忙或状态已变化，请重试" },
+                { status: 409 }
+            );
         }
 
         console.error("触发抽选失败:", error);
