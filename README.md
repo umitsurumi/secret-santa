@@ -5,7 +5,7 @@
 ![Next.js](https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=next.js)
 ![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue?style=flat-square&logo=typescript)
-![Prisma](https://img.shields.io/badge/Prisma-6.0+-2D3748?style=flat-square&logo=prisma)
+![Prisma](https://img.shields.io/badge/Prisma-7-2D3748?style=flat-square&logo=prisma)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4.0-38B2AC?style=flat-square&logo=tailwind-css)
 ![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)
 
@@ -51,7 +51,7 @@
 * **UI**: [React 19](https://react.dev/) + [Tailwind CSS v4](https://tailwindcss.com/) + [lucide-react](https://lucide.dev/)
 * **语言**: [TypeScript 5](https://www.typescriptlang.org/)
 * **数据库**: [PostgreSQL](https://www.postgresql.org/)
-* **ORM**: [Prisma 6](https://www.prisma.io/)
+* **ORM**: [Prisma 7](https://www.prisma.io/)
 * **加密**: Node.js `crypto`（AES-256-GCM，12 字节 IV）
 * **测试**: [Vitest](https://vitest.dev/)
 * **部署**: [Vercel](https://vercel.com/) + Vercel Cron
@@ -60,7 +60,7 @@
 
 ### 1. 环境要求
 
-* Node.js 20+
+* Node.js 20.19+（推荐 22+）
 * PostgreSQL 数据库
 
 ### 2. 安装依赖
@@ -109,6 +109,9 @@ npm run prisma:migrate
 # 或者
 npx prisma migrate deploy
 ```
+
+> Prisma 7 的 `migrate dev` / `db push` 不再自动生成客户端。`npm install` 的 `postinstall` 与 `npm run build` 的 `prebuild` 会执行 `prisma generate`；修改 `schema.prisma` 后也可手动运行 `npm run prisma:generate`。
+> 数据库连接与迁移路径统一由根目录 `prisma.config.ts` 配置，客户端生成到 `lib/generated/prisma`（已 gitignore）。
 
 ### 5. 启动开发服务器
 
@@ -194,6 +197,7 @@ curl -i -H "Authorization: Bearer $CRON_SECRET" https://your-domain.com/api/cron
 │   ├── migrations/
 │   ├── schema.prisma
 │   └── schema.sql
+├── prisma.config.ts            # Prisma 7 CLI 配置（schema、迁移路径、DATABASE_URL）
 ├── public/                     # 静态资源
 ├── vercel.json                 # Vercel Cron 配置
 └── types.d.ts                  # TypeScript 类型定义

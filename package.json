@@ -6,6 +6,8 @@
     "scripts": {
         "dev": "next dev",
         "build": "next build",
+        "postinstall": "prisma generate",
+        "prebuild": "prisma generate",
         "start": "next start",
         "typecheck": "tsc --noEmit",
         "test": "vitest run",
