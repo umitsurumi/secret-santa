@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Inter, Playfair_Display } from "next/font/google";
+import { ToastProvider } from "@/components/ui/toast";
 import "./globals.css";
 
 const inter = Inter({
@@ -27,7 +28,7 @@ export default function RootLayout({
             <body
                 className={`${inter.variable} ${playfair.variable} antialiased bg-slate-900 text-white min-h-screen`}
             >
-                {children}
+                <ToastProvider>{children}</ToastProvider>
             </body>
         </html>
     );
