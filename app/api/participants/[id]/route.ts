@@ -122,8 +122,13 @@ export async function PUT(
             address: profile.address,
         });
 
-        await prisma.participant.update({
-            where: { id: participant.id },
+        // 原子条件更新：数据库同时校验活动仍为 OPEN 且未擦除，
+        // 阻断鉴权后并发抽选/擦除瞬间写入敏感资料
+        const updated = await prisma.participant.updateMany({
+            where: {
+                id: participant.id,
+                activity: { status: "OPEN", scrubbedAt: null },
+            },
             data: {
                 nickname: profile.nickname,
                 socialAccount: profile.socialAccount,
@@ -132,6 +137,13 @@ export async function PUT(
                 noteToTarget: profile.noteToTarget,
             },
         });
+
+        if (updated.count === 0) {
+            return NextResponse.json(
+                { error: "活动已抽选或敏感信息已清除，无法修改资料" },
+                { status: 403 }
+            );
+        }
 
         return NextResponse.json({
             success: true,
@@ -229,9 +241,21 @@ export async function DELETE(
             );
         }
 
-        await prisma.participant.delete({
-            where: { id: participant.id },
+        // 原子条件删除：数据库同时校验活动仍为 OPEN 且未擦除，
+        // 阻断鉴权后并发抽选/擦除打断已抽选的送礼环或残留资料
+        const deleted = await prisma.participant.deleteMany({
+            where: {
+                id: participant.id,
+                activity: { status: "OPEN", scrubbedAt: null },
+            },
         });
+
+        if (deleted.count === 0) {
+            return NextResponse.json(
+                { error: "活动已抽选或敏感信息已清除，无法移除参与者" },
+                { status: 403 }
+            );
+        }
 
         return NextResponse.json({
             success: true,

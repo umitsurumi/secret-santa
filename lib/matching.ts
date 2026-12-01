@@ -6,6 +6,26 @@ export interface Match {
     targetId: string;
 }
 
+export type MatchingErrorCode =
+    | "ACTIVITY_NOT_FOUND"
+    | "ACTIVITY_SCRUBBED"
+    | "ACTIVITY_NOT_OPEN"
+    | "NOT_ENOUGH_PARTICIPANTS"
+    | "INVALID_MATCHING";
+
+/**
+ * 抽选业务错误：路由层据此映射 400 / 403 / 404 / 409，避免并发冲突被吞成 500
+ */
+export class MatchingError extends Error {
+    readonly code: MatchingErrorCode;
+
+    constructor(code: MatchingErrorCode, message: string) {
+        super(message);
+        this.name = "MatchingError";
+        this.code = code;
+    }
+}
+
 /**
  * Fisher-Yates 洗牌（crypto.randomInt 无模偏差），构建单一闭环
  */
@@ -28,13 +48,47 @@ export function buildGiftCircle(participantIds: string[]): Match[] {
 
 /**
  * 执行匹配算法（读取、校验、写入全部在同一个事务内）
+ * 事务开头先用条件更新抢占并锁定 Activity 行，避免并发抽选或擦除穿插写入
  * @param activityId 活动ID
  * @returns 匹配结果
  */
 export async function performMatching(activityId: string): Promise<boolean> {
     try {
         await prisma.$transaction(async (tx) => {
-            // 获取活动信息
+            // 先条件抢占 Activity：锁定行并把状态切到 MATCHED。
+            // 并发请求会在此串行化；任一后续校验失败都会随事务回滚恢复 OPEN。
+            const claimed = await tx.activity.updateMany({
+                where: { id: activityId, status: "OPEN", scrubbedAt: null },
+                data: { status: "MATCHED" },
+            });
+
+            if (claimed.count !== 1) {
+                const current = await tx.activity.findUnique({
+                    where: { id: activityId },
+                    select: { status: true, scrubbedAt: true },
+                });
+
+                if (!current) {
+                    throw new MatchingError(
+                        "ACTIVITY_NOT_FOUND",
+                        "Activity not found"
+                    );
+                }
+
+                if (current.scrubbedAt !== null) {
+                    throw new MatchingError(
+                        "ACTIVITY_SCRUBBED",
+                        "Activity sensitive data has been scrubbed"
+                    );
+                }
+
+                throw new MatchingError(
+                    "ACTIVITY_NOT_OPEN",
+                    `Activity is not in OPEN state (current: ${current.status})`
+                );
+            }
+
+            // 抢占成功后读取参与者；活动此时已锁定为 MATCHED
             const activity = await tx.activity.findUnique({
                 where: { id: activityId },
                 include: {
@@ -45,19 +99,17 @@ export async function performMatching(activityId: string): Promise<boolean> {
             });
 
             if (!activity) {
-                throw new Error("Activity not found");
-            }
-
-            if (activity.scrubbedAt !== null) {
-                throw new Error("Activity sensitive data has been scrubbed");
-            }
-
-            if (activity.status !== "OPEN") {
-                throw new Error("Activity is not in OPEN state");
+                throw new MatchingError(
+                    "ACTIVITY_NOT_FOUND",
+                    "Activity not found"
+                );
             }
 
             if (activity.participants.length < 2) {
-                throw new Error("At least 2 participants required for matching");
+                throw new MatchingError(
+                    "NOT_ENOUGH_PARTICIPANTS",
+                    "At least 2 participants required for matching"
+                );
             }
 
             const matches = buildGiftCircle(
@@ -65,7 +117,10 @@ export async function performMatching(activityId: string): Promise<boolean> {
             );
 
             if (!validateMatches(matches)) {
-                throw new Error("Generated matching is invalid");
+                throw new MatchingError(
+                    "INVALID_MATCHING",
+                    "Generated matching is invalid"
+                );
             }
 
             // 更新每个参与者的targetId
@@ -74,16 +129,6 @@ export async function performMatching(activityId: string): Promise<boolean> {
                     where: { id: match.participantId },
                     data: { targetId: match.targetId },
                 });
-            }
-
-            // 条件更新活动状态，防止并发重入
-            const updated = await tx.activity.updateMany({
-                where: { id: activityId, status: "OPEN", scrubbedAt: null },
-                data: { status: "MATCHED" },
-            });
-
-            if (updated.count !== 1) {
-                throw new Error("Activity is no longer open for matching");
             }
         });
 

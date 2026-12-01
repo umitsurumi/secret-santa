@@ -41,86 +41,123 @@ export async function POST(request: NextRequest) {
 
         const profile = parsed.data;
 
-        const activity = await prisma.activity.findUnique({
-            where: { id: normalizedActivityId },
-            select: {
-                id: true,
-                name: true,
-                status: true,
-                deadline: true,
-                scrubbedAt: true,
-            },
-        });
-
-        if (!activity) {
-            return NextResponse.json(
-                { error: "无效的活动邀请码" },
-                { status: 404 }
-            );
-        }
-
-        if (activity.scrubbedAt !== null) {
-            return NextResponse.json(
-                { error: "活动敏感信息已清除，无法报名" },
-                { status: 403 }
-            );
-        }
-
-        if (activity.status !== "OPEN") {
-            return NextResponse.json(
-                { error: "活动已停止报名" },
-                { status: 403 }
-            );
-        }
-
-        if (isActivityExpired(activity.deadline)) {
-            return NextResponse.json(
-                { error: "活动报名已截止" },
-                { status: 403 }
-            );
-        }
-
-        const existingParticipant = await prisma.participant.findUnique({
-            where: {
-                activityId_nickname: {
-                    activityId: activity.id,
-                    nickname: profile.nickname,
-                },
-            },
-            select: { id: true },
-        });
-
-        if (existingParticipant) {
-            return NextResponse.json(
-                { error: "该昵称在当前活动中已被使用，请换一个" },
-                { status: 409 }
-            );
-        }
-
         const encryptedData = encryptParticipantData({
             realName: profile.realName,
             phone: profile.phone,
             address: profile.address,
         });
 
-        const participant = await prisma.participant.create({
-            data: {
-                id: generateSecureKey(24),
-                activityId: activity.id,
-                nickname: profile.nickname,
-                socialAccount: profile.socialAccount,
-                ...encryptedData,
-                noteToSanta: profile.noteToSanta,
-                noteToTarget: profile.noteToTarget,
-            },
+        const participantId = generateSecureKey(24);
+
+        // 活动校验与创建放在同一事务，并在开头对 Activity 行加共享锁：
+        // 与抽选/擦除对同一行的 UPDATE 互斥，避免校验通过后活动被并发抽选或擦除
+        const result = await prisma.$transaction(async (tx) => {
+            const lockedActivity = await tx.$queryRaw<Array<{ id: string }>>`
+                SELECT id FROM "Activity" WHERE id = ${normalizedActivityId} FOR SHARE
+            `;
+
+            if (lockedActivity.length === 0) {
+                return {
+                    ok: false as const,
+                    status: 404,
+                    error: "无效的活动邀请码",
+                };
+            }
+
+            const activity = await tx.activity.findUnique({
+                where: { id: normalizedActivityId },
+                select: {
+                    id: true,
+                    name: true,
+                    status: true,
+                    deadline: true,
+                    scrubbedAt: true,
+                },
+            });
+
+            if (!activity) {
+                return {
+                    ok: false as const,
+                    status: 404,
+                    error: "无效的活动邀请码",
+                };
+            }
+
+            if (activity.scrubbedAt !== null) {
+                return {
+                    ok: false as const,
+                    status: 403,
+                    error: "活动敏感信息已清除，无法报名",
+                };
+            }
+
+            if (activity.status !== "OPEN") {
+                return {
+                    ok: false as const,
+                    status: 403,
+                    error: "活动已停止报名",
+                };
+            }
+
+            if (isActivityExpired(activity.deadline)) {
+                return {
+                    ok: false as const,
+                    status: 403,
+                    error: "活动报名已截止",
+                };
+            }
+
+            const existingParticipant = await tx.participant.findUnique({
+                where: {
+                    activityId_nickname: {
+                        activityId: activity.id,
+                        nickname: profile.nickname,
+                    },
+                },
+                select: { id: true },
+            });
+
+            if (existingParticipant) {
+                return {
+                    ok: false as const,
+                    status: 409,
+                    error: "该昵称在当前活动中已被使用，请换一个",
+                };
+            }
+
+            const participant = await tx.participant.create({
+                data: {
+                    id: participantId,
+                    activityId: activity.id,
+                    nickname: profile.nickname,
+                    socialAccount: profile.socialAccount,
+                    ...encryptedData,
+                    noteToSanta: profile.noteToSanta,
+                    noteToTarget: profile.noteToTarget,
+                },
+            });
+
+            return {
+                ok: true as const,
+                participantKey: participant.id,
+                nickname: participant.nickname,
+                activityName: activity.name,
+            };
         });
+
+        if (!result.ok) {
+            return NextResponse.json(
+                { error: result.error },
+                { status: result.status }
+            );
+        }
 
         return NextResponse.json({
             success: true,
             data: {
-                participantKey: participant.id,
-                nickname: participant.nickname,
-                activityName: activity.name,
+                participantKey: result.participantKey,
+                nickname: result.nickname,
+                activityName: result.activityName,
             },
             message: "报名成功",
         });

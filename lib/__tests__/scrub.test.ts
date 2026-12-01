@@ -213,4 +213,54 @@ describe("scrubExpiredActivities", () => {
             activityIds: ["fresh"],
         });
     });
+
+    it("单条活动抛错时记录错误并继续擦除其余活动", async () => {
+        const now = new Date("2026-12-01T12:00:00.000Z");
+        const consoleError = vi
+            .spyOn(console, "error")
+            .mockImplementation(() => {});
+
+        dbMock.prisma.activity.findMany.mockResolvedValue([
+            { id: "first" },
+            { id: "boom" },
+            { id: "last" },
+        ]);
+
+        dbMock.prisma.$transaction.mockImplementation(
+            async (callback: (client: unknown) => Promise<unknown>) => {
+                const tx = {
+                    activity: {
+                        findUnique: vi.fn(
+                            async ({ where }: { where: { id: string } }) => {
+                                if (where.id === "boom") {
+                                    throw new Error("活动在间隙被删除");
+                                }
+
+                                return { id: where.id, scrubbedAt: null };
+                            }
+                        ),
+                        updateMany: vi.fn(async () => ({ count: 1 })),
+                    },
+                    participant: {
+                        updateMany: vi.fn(async () => ({ count: 1 })),
+                    },
+                };
+
+                return callback(tx);
+            }
+        );
+
+        const result = await scrubExpiredActivities(30, now);
+
+        expect(result).toEqual({
+            scrubbedCount: 2,
+            activityIds: ["first", "last"],
+        });
+        expect(consoleError).toHaveBeenCalledWith(
+            expect.stringContaining("boom"),
+            expect.any(Error)
+        );
+
+        consoleError.mockRestore();
+    });
 });

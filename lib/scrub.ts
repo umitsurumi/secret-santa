@@ -84,11 +84,16 @@ export async function scrubExpiredActivities(
     const activityIds: string[] = [];
 
     for (const activity of expiredActivities) {
-        const result = await scrubActivitySensitiveData(activity.id);
+        try {
+            const result = await scrubActivitySensitiveData(activity.id);
 
-        // 并发场景下可能已被其他请求擦除，只统计本轮真正擦除的活动
-        if (!result.alreadyScrubbed) {
-            activityIds.push(activity.id);
+            // 并发场景下可能已被其他请求擦除，只统计本轮真正擦除的活动
+            if (!result.alreadyScrubbed) {
+                activityIds.push(activity.id);
+            }
+        } catch (error) {
+            // 单条活动失败（如活动在间隙被删除或临时错误）不应中断整批任务
+            console.error(`批量擦除活动 ${activity.id} 失败:`, error);
         }
     }
 
