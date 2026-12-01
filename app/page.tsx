@@ -1,9 +1,10 @@
 import { Gift, PlusCircle, Ticket, Stamp, Key } from "lucide-react";
 import Link from "next/link";
+import { SavedSessionsPanel } from "@/components/saved-sessions-panel";
 
 export default function Home() {
     return (
-        <main className="min-h-screen bg-festive-gradient flex flex-col items-center justify-center p-6 relative overflow-hidden">
+        <main className="min-h-screen bg-festive-gradient flex flex-col items-center justify-center p-6 relative overflow-x-hidden">
             <div className="w-full max-w-md flex flex-col h-full min-h-[600px] justify-between z-10">
                 {/* Header */}
                 <div className="text-center mt-8">
@@ -47,6 +48,8 @@ export default function Home() {
 
                 {/* Actions */}
                 <div className="space-y-4 mb-8">
+                    <SavedSessionsPanel />
+
                     <Link
                         href="/create"
                         className="w-full glass-panel bg-christmas-gold/90 hover:bg-christmas-gold text-christmas-red font-bold py-4 rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 group"
@@ -80,7 +83,7 @@ export default function Home() {
                     </Link>
 
                     <p className="text-center text-white/40 text-xs mt-4">
-                        无需注册 · 隐私加密 · 阅后即焚
+                        无需注册 · 加密存储 · 结束后清除敏感信息留祝福
                     </p>
                 </div>
             </div>

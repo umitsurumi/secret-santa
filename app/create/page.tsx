@@ -12,13 +12,17 @@ import {
     AlertOctagon,
     Loader2,
     Copy,
-    Check,
-    Share2,
+    Link2,
+    ArrowRight,
 } from "lucide-react";
 import { addKeyPrefix } from "@/lib/utils";
+import { copyToClipboard } from "@/lib/clipboard";
+import { saveHostSession } from "@/lib/local-vault";
+import { useToast } from "@/components/ui/toast";
 
 export default function CreateEvent() {
     const router = useRouter();
+    const toast = useToast();
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [error, setError] = useState("");
     const [createdActivity, setCreatedActivity] = useState<{
@@ -29,7 +33,7 @@ export default function CreateEvent() {
     } | null>(null);
 
     const [formData, setFormData] = useState({
-        name: "2025 圣诞派对",
+        name: `${new Date().getFullYear()} 圣诞派对`,
         deadline: "",
         description: "",
     });
@@ -37,8 +41,23 @@ export default function CreateEvent() {
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
 
-        if (!formData.name || !formData.deadline) {
+        const name = formData.name.trim();
+        const description = formData.description.trim();
+
+        if (!name || !formData.deadline) {
             setError("请填写完整信息");
+            return;
+        }
+
+        const deadlineDate = new Date(formData.deadline);
+
+        if (Number.isNaN(deadlineDate.getTime())) {
+            setError("截止时间格式无效，请重新选择");
+            return;
+        }
+
+        if (deadlineDate.getTime() <= Date.now()) {
+            setError("截止时间必须晚于当前时间，请重新选择");
             return;
         }
 
@@ -51,7 +70,12 @@ export default function CreateEvent() {
                 headers: {
                     "Content-Type": "application/json",
                 },
-                body: JSON.stringify(formData),
+                body: JSON.stringify({
+                    name,
+                    description,
+                    // datetime-local 无时区信息，统一转成 ISO 8601 UTC
+                    deadline: deadlineDate.toISOString(),
+                }),
             });
 
             const data = await res.json();
@@ -60,33 +84,59 @@ export default function CreateEvent() {
                 throw new Error(data.error || "创建活动失败");
             }
 
+            saveHostSession({
+                activityId: data.data.activityId,
+                adminKey: data.data.adminKey,
+                activityName: data.data.name,
+            });
+
             // 保存创建的活动数据，显示成功面板
             setCreatedActivity(data.data);
-        } catch (err: any) {
+            toast.success("活动创建成功，凭证已暂存于本机");
+        } catch (err) {
             console.error("Failed to create activity:", err);
-            setError(err.message || "创建活动失败，请稍后重试");
+            setError(
+                err instanceof Error
+                    ? err.message
+                    : "创建活动失败，请稍后重试"
+            );
         } finally {
             setIsSubmitting(false);
         }
     };
 
-    const handleCopy = (text: string, type: string) => {
-        navigator.clipboard.writeText(text);
-        alert(`${type} 已复制到剪贴板`);
+    const handleCopy = async (text: string, label: string) => {
+        const copied = await copyToClipboard(text);
+
+        if (copied) {
+            toast.success(`${label}已复制`);
+        } else {
+            toast.error("复制失败，请长按手动选择复制");
+        }
     };
 
     const handleGoToDashboard = () => {
         if (!createdActivity) return;
-        const searchParams = new URLSearchParams({
+
+        // adminKey 已存入 local-vault，地址栏保持干净路径
+        saveHostSession({
+            activityId: createdActivity.activityId,
             adminKey: createdActivity.adminKey,
-            new: "true",
+            activityName: createdActivity.name,
         });
-        router.push(
-            `/host/${
-                createdActivity.activityId
-            }/dashboard?${searchParams.toString()}`
-        );
+        router.push(`/host/${createdActivity.activityId}/dashboard`);
     };
+
+    const inviteCode = createdActivity
+        ? addKeyPrefix(createdActivity.activityId, "invite")
+        : "";
+    const adminKey = createdActivity
+        ? addKeyPrefix(createdActivity.adminKey, "admin")
+        : "";
+    const inviteLink =
+        typeof window === "undefined" || !inviteCode
+            ? ""
+            : `${window.location.origin}/join/${inviteCode}`;
 
     // 成功面板
     if (createdActivity) {
@@ -137,20 +187,13 @@ export default function CreateEvent() {
                                     </label>
                                     <div className="flex items-center gap-2">
                                         <code className="flex-1 glass-input p-3 rounded-lg text-white font-mono text-sm truncate">
-                                            {addKeyPrefix(
-                                                createdActivity.activityId,
-                                                "invite"
-                                            )}
+                                            {inviteCode}
                                         </code>
                                         <button
+                                            type="button"
+                                            aria-label="复制邀请码"
                                             onClick={() =>
-                                                handleCopy(
-                                                    addKeyPrefix(
-                                                        createdActivity.activityId,
-                                                        "invite"
-                                                    ),
-                                                    "邀请码"
-                                                )
+                                                handleCopy(inviteCode, "邀请码")
                                             }
                                             className="p-3 glass-panel hover:bg-white/10 rounded-lg transition-colors"
                                         >
@@ -165,24 +208,50 @@ export default function CreateEvent() {
                                 <div>
                                     <label className="text-white/70 text-sm mb-2 block">
                                         <span className="flex items-center gap-2">
+                                            <Link2 className="w-4 h-4 text-christmas-gold" />
+                                            完整邀请链接
+                                        </span>
+                                    </label>
+                                    <div className="flex items-center gap-2">
+                                        <code className="flex-1 glass-input p-3 rounded-lg text-white/80 font-mono text-xs truncate">
+                                            {inviteLink}
+                                        </code>
+                                        <button
+                                            type="button"
+                                            aria-label="一键复制完整邀请链接"
+                                            onClick={() =>
+                                                handleCopy(
+                                                    inviteLink,
+                                                    "完整邀请链接"
+                                                )
+                                            }
+                                            className="p-3 glass-panel hover:bg-white/10 rounded-lg transition-colors"
+                                        >
+                                            <Copy className="w-4 h-4 text-white" />
+                                        </button>
+                                    </div>
+                                    <p className="text-white/40 text-xs mt-2">
+                                        参与者点开链接即可直接进入报名页。
+                                    </p>
+                                </div>
+
+                                <div>
+                                    <label className="text-white/70 text-sm mb-2 block">
+                                        <span className="flex items-center gap-2">
                                             <Key className="w-4 h-4 text-red-400" />
                                             管理密钥 (Admin Key)
                                         </span>
                                     </label>
                                     <div className="flex items-center gap-2">
                                         <code className="flex-1 glass-input p-3 rounded-lg text-white font-mono text-sm truncate">
-                                            {addKeyPrefix(
-                                                createdActivity.adminKey,
-                                                "admin"
-                                            )}
+                                            {adminKey}
                                         </code>
                                         <button
+                                            type="button"
+                                            aria-label="复制管理密钥"
                                             onClick={() =>
                                                 handleCopy(
-                                                    addKeyPrefix(
-                                                        createdActivity.adminKey,
-                                                        "admin"
-                                                    ),
+                                                    adminKey,
                                                     "管理密钥"
                                                 )
                                             }
@@ -193,7 +262,7 @@ export default function CreateEvent() {
                                     </div>
                                     <p className="text-red-300/70 text-xs mt-2 flex items-center gap-1">
                                         <AlertOctagon className="w-3 h-3" />
-                                        请务必保存此密钥！这是您管理活动的唯一凭证，丢失无法找回。
+                                        这是您管理活动的唯一凭证，请务必保存。
                                     </p>
                                 </div>
                             </div>
@@ -202,19 +271,19 @@ export default function CreateEvent() {
                             <div className="bg-red-500/20 border border-red-500/30 rounded-xl p-4">
                                 <p className="text-red-200 text-sm leading-relaxed">
                                     <strong>重要提示：</strong>
-                                    系统不会存储您的 Admin
-                                    Key，请立即截图或复制保存。关闭此页面后将无法再次查看。
+                                    管理密钥已暂存于本机浏览器，换设备或清理浏览器数据后无法找回，请立即复制保存。
                                 </p>
                             </div>
 
                             {/* Actions */}
                             <div className="mt-auto pt-6 border-t border-white/10 space-y-3">
                                 <button
+                                    type="button"
                                     onClick={handleGoToDashboard}
                                     className="w-full bg-linear-to-r from-christmas-gold to-yellow-600 text-white font-bold py-4 rounded-xl shadow-lg hover:shadow-xl hover:scale-[1.02] transition-all flex items-center justify-center gap-2"
                                 >
                                     进入管理后台
-                                    <Share2 className="w-4 h-4" />
+                                    <ArrowRight className="w-4 h-4" />
                                 </button>
                                 <Link
                                     href="/"
@@ -334,7 +403,7 @@ export default function CreateEvent() {
                                 <p className="text-xs text-red-200 leading-relaxed">
                                     活动创建后将生成唯一的{" "}
                                     <strong>Admin Key</strong>
-                                    。由于系统不保存账号，请务必自行截图保存。
+                                    。系统不保存账号，请自行截图或复制保存，换设备后无法找回。
                                 </p>
                             </div>
                             <button

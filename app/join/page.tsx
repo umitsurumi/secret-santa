@@ -4,7 +4,15 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Ticket, ArrowRight, ArrowLeft, Loader2 } from "lucide-react";
 import Link from "next/link";
-import { removeKeyPrefix } from "@/lib/utils";
+import { isActivityExpired, normalizeKey } from "@/lib/utils";
+
+interface ActivityLookup {
+    id: string;
+    name: string;
+    status: "OPEN" | "MATCHED" | "REVEALED";
+    deadline: string;
+    scrubbedAt: string | null;
+}
 
 export default function JoinPage() {
     const router = useRouter();
@@ -12,8 +20,16 @@ export default function JoinPage() {
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState("");
 
-    const handleJoin = async () => {
-        if (!inviteCode.trim()) {
+    const handleJoin = async (e: React.FormEvent) => {
+        e.preventDefault();
+
+        if (isLoading) {
+            return;
+        }
+
+        const code = normalizeKey(inviteCode);
+
+        if (!code) {
             setError("请输入邀请码");
             return;
         }
@@ -22,27 +38,37 @@ export default function JoinPage() {
         setError("");
 
         try {
-            // 去除前缀后验证邀请码
-            const codeWithoutPrefix = removeKeyPrefix(inviteCode);
-            const res = await fetch(`/api/activities/${codeWithoutPrefix}`);
+            const res = await fetch(
+                `/api/activities/${encodeURIComponent(code)}`
+            );
             const data = await res.json();
 
             if (!res.ok) {
-                throw new Error(data.error || "无效的邀请码");
+                throw new Error(
+                    res.status === 404
+                        ? "邀请码无效或活动不存在，请核对后重试"
+                        : data.error || "验证失败，请重试"
+                );
             }
 
-            if (data.data.status !== "OPEN") {
-                throw new Error("该活动已停止报名");
+            const activity = data.data as ActivityLookup;
+
+            if (activity.scrubbedAt !== null) {
+                throw new Error("该活动的敏感信息已清除，已停止报名");
             }
 
-            if (new Date(data.data.deadline) < new Date()) {
+            if (activity.status !== "OPEN") {
+                throw new Error("该活动已停止报名（抽选已开始或活动已揭晓）");
+            }
+
+            if (isActivityExpired(new Date(activity.deadline))) {
                 throw new Error("该活动报名已截止");
             }
 
-            // 跳转到报名表单（传递去除前缀后的邀请码）
-            router.push(`/join/${codeWithoutPrefix}`);
-        } catch (err: any) {
-            setError(err.message || "验证失败，请重试");
+            // 跳转到报名表单（使用去除前缀后的邀请码）
+            router.push(`/join/${encodeURIComponent(code)}`);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "验证失败，请重试");
         } finally {
             setIsLoading(false);
         }
@@ -59,6 +85,7 @@ export default function JoinPage() {
                     <Link
                         href="/"
                         className="absolute top-6 left-6 text-white/60 hover:text-white transition-colors"
+                        aria-label="返回首页"
                     >
                         <ArrowLeft className="w-6 h-6" />
                     </Link>
@@ -77,8 +104,7 @@ export default function JoinPage() {
                             </p>
                         </div>
 
-                        {/* PIN Input Simulation */}
-                        <div className="space-y-4">
+                        <form onSubmit={handleJoin} className="space-y-4">
                             <input
                                 type="text"
                                 placeholder="inv_... 或直接输入邀请码"
@@ -87,32 +113,40 @@ export default function JoinPage() {
                                     setInviteCode(e.target.value);
                                     setError("");
                                 }}
-                                className="w-full text-center text-2xl font-mono tracking-widest uppercase bg-transparent border-b-2 border-white/20 pb-4 text-white focus:outline-none focus:border-christmas-gold placeholder-white/10 transition-colors"
+                                autoFocus
+                                autoCapitalize="off"
+                                autoCorrect="off"
+                                spellCheck={false}
+                                aria-label="活动邀请码"
+                                className="w-full text-center text-2xl font-mono tracking-widest bg-transparent border-b-2 border-white/20 pb-4 text-white focus:outline-none focus:border-christmas-gold placeholder-white/10 placeholder:text-base placeholder:tracking-normal transition-colors"
                             />
                             {error && (
-                                <p className="text-christmas-red text-sm animate-pulse">
+                                <p
+                                    role="alert"
+                                    className="text-christmas-red text-sm"
+                                >
                                     {error}
                                 </p>
                             )}
-                        </div>
 
-                        <button
-                            onClick={handleJoin}
-                            disabled={isLoading}
-                            className="w-full bg-white text-pine font-bold py-4 rounded-xl shadow-lg mt-8 flex items-center justify-center gap-2 hover:bg-gray-100 transition-all active:scale-95 disabled:opacity-70 disabled:cursor-not-allowed text-slate-900"
-                        >
-                            {isLoading ? (
-                                <>
-                                    <Loader2 className="w-4 h-4 animate-spin" />
-                                    验证中...
-                                </>
-                            ) : (
-                                <>
-                                    验证并加入
-                                    <ArrowRight className="w-4 h-4" />
-                                </>
-                            )}
-                        </button>
+                            <button
+                                type="submit"
+                                disabled={isLoading}
+                                className="w-full bg-white text-pine font-bold py-4 rounded-xl shadow-lg mt-8 flex items-center justify-center gap-2 hover:bg-gray-100 transition-all active:scale-95 disabled:opacity-70 disabled:cursor-not-allowed text-slate-900"
+                            >
+                                {isLoading ? (
+                                    <>
+                                        <Loader2 className="w-4 h-4 animate-spin" />
+                                        验证中...
+                                    </>
+                                ) : (
+                                    <>
+                                        验证并加入
+                                        <ArrowRight className="w-4 h-4" />
+                                    </>
+                                )}
+                            </button>
+                        </form>
                     </div>
                 </div>
             </div>
