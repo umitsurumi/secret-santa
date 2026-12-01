@@ -1,11 +1,17 @@
 import { prisma } from "./db";
 
+export interface ScrubResult {
+    scrubbedAt: Date;
+    alreadyScrubbed: boolean;
+}
+
 /**
- * 擦除单个活动的参与者敏感信息（幂等，返回首次擦除时间）
+ * 擦除单个活动的参与者敏感信息（幂等）
+ * alreadyScrubbed 为 true 表示本次调用没有真正执行擦除
  */
 export async function scrubActivitySensitiveData(
     activityId: string
-): Promise<Date> {
+): Promise<ScrubResult> {
     return prisma.$transaction(async (tx) => {
         const activity = await tx.activity.findUnique({
             where: { id: activityId },
@@ -17,7 +23,7 @@ export async function scrubActivitySensitiveData(
         }
 
         if (activity.scrubbedAt) {
-            return activity.scrubbedAt;
+            return { scrubbedAt: activity.scrubbedAt, alreadyScrubbed: true };
         }
 
         const scrubbedAt = new Date();
@@ -37,7 +43,10 @@ export async function scrubActivitySensitiveData(
                 throw new Error("Activity not found");
             }
 
-            return current.scrubbedAt ?? scrubbedAt;
+            return {
+                scrubbedAt: current.scrubbedAt ?? scrubbedAt,
+                alreadyScrubbed: true,
+            };
         }
 
         await tx.participant.updateMany({
@@ -50,7 +59,7 @@ export async function scrubActivitySensitiveData(
             },
         });
 
-        return scrubbedAt;
+        return { scrubbedAt, alreadyScrubbed: false };
     });
 }
 
@@ -75,8 +84,12 @@ export async function scrubExpiredActivities(
     const activityIds: string[] = [];
 
     for (const activity of expiredActivities) {
-        await scrubActivitySensitiveData(activity.id);
-        activityIds.push(activity.id);
+        const result = await scrubActivitySensitiveData(activity.id);
+
+        // 并发场景下可能已被其他请求擦除，只统计本轮真正擦除的活动
+        if (!result.alreadyScrubbed) {
+            activityIds.push(activity.id);
+        }
     }
 
     return { scrubbedCount: activityIds.length, activityIds };

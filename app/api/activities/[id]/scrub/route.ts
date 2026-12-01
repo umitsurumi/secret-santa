@@ -51,7 +51,7 @@ export async function POST(
             );
         }
 
-        const scrubbedAt = await scrubActivitySensitiveData(idWithoutPrefix);
+        const { scrubbedAt } = await scrubActivitySensitiveData(idWithoutPrefix);
 
         return NextResponse.json({
             success: true,
