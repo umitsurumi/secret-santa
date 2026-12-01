@@ -1131,7 +1131,9 @@ export default function HostDashboard() {
                                                         </div>
                                                         <div className="truncate text-[10px] text-white/40">
                                                             {participant.socialAccount ??
-                                                                "🔒 社交账号已清除"}
+                                                                (isScrubbed
+                                                                    ? "🔒 社交账号已清除"
+                                                                    : "未填写社交账号")}
                                                         </div>
                                                         {isMatched && (
                                                             <div className="mt-1 flex flex-wrap gap-1">
