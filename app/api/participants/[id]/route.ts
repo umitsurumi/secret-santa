@@ -242,6 +242,18 @@ export async function DELETE(
             );
         }
 
+        const adminKey = getAdminKeyFromRequest(request);
+        const participantKey = getParticipantKeyFromRequest(request);
+
+        if (!adminKey && !participantKey) {
+            return NextResponse.json(
+                {
+                    error: "缺少鉴权信息，请通过 X-Admin-Key 或 X-Participant-Key Header 传递",
+                },
+                { status: 401 }
+            );
+        }
+
         const participant = await prisma.participant.findUnique({
             where: { id: participantId },
             include: {
@@ -262,9 +274,6 @@ export async function DELETE(
             );
         }
 
-        const adminKey = getAdminKeyFromRequest(request);
-        const participantKey = getParticipantKeyFromRequest(request);
-
         if (adminKey) {
             if (!safeEqual(adminKey, participant.activity.adminKey)) {
                 return NextResponse.json(
@@ -279,13 +288,6 @@ export async function DELETE(
                     { status: 403 }
                 );
             }
-        } else {
-            return NextResponse.json(
-                {
-                    error: "缺少鉴权信息，请通过 X-Admin-Key 或 X-Participant-Key Header 传递",
-                },
-                { status: 401 }
-            );
         }
 
         if (
